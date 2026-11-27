@@ -653,7 +653,7 @@ $ souk registry ls
 ### contribute
 
 ```
-souk contribute [--yes] [--dry-run] [-m <title>] [<name>...]
+souk contribute [--yes] [--dry-run] [-m <title>] [--registry <alias>] [--path <path>] [<name>...]
 ```
 
 Sends the edits made to managed resources back to the registry they come from: one branch per
@@ -671,6 +671,8 @@ GitHub registry, otherwise the registry URL and the branch name.
 | `--yes` | push without asking; required when there is no terminal |
 | `--dry-run` | print the summaries and the branches that would be pushed; push nothing |
 | `-m <title>` | replace the commit title |
+| `--registry <alias>` | the git registry a named orphan is published to |
+| `--path <path>` | where a named orphan goes in the registry |
 
 ```console
 $ echo "a local tweak" >> .claude/skills/changelog/SKILL.md
@@ -708,6 +710,19 @@ $ souk contribute
 Not contributable, skipped:
 - skill beta: its source is a git URL declared on the entry, not a registries: alias
 Nothing to contribute: no managed resource differs from the lock.
+```
+
+Naming an orphan publishes it as a new resource of a git registry in `registries:`, at
+`skills/<name>`, `plugins/<name>` or `rules/<name>`, or at `--path`, on the branch
+`souk/<skills|plugins|rules>/<name>`. With more than one git registry souk asks which one, or takes
+`--registry`. A path the registry already has is refused, exit 2. The descriptor is not written: the
+orphan stays an orphan until the merged change is added.
+
+```console
+$ souk contribute my-notes --yes
+skill/my-notes: 2 files changed, 12 insertions(+), 0 deletions(-)
+skill/my-notes: new at skills/my-notes of registry team; it stays an orphan until the merged change is added
+skill/my-notes: file:///tmp/team-registry (branch souk/skills/my-notes)
 ```
 
 Naming a skipped resource is an error, exit 2. Exit 0 when done or when nothing is diverged, 2 for an invocation or

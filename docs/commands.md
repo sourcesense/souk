@@ -336,7 +336,7 @@ Nothing to re-resolve: no git source is selected.
 Everything is up to date.
 ```
 
-## souk contribute [--yes] [--dry-run] [-m &lt;title&gt;] [&lt;name&gt;...]
+## souk contribute [--yes] [--dry-run] [-m &lt;title&gt;] [--registry &lt;alias&gt;] [--path &lt;path&gt;] [&lt;name&gt;...]
 
 Send the edits made to managed resources back to the registry they come from. A resource is
 **diverged** when its materialised tree differs from the digest the lock records: the same test
@@ -365,6 +365,22 @@ fine.
 | `--yes` | Push every contribution without opening the screen. The summary and the warning are still printed. |
 | `-m <title>` | Replace the commit title, `<kind>/<name>: changes from <project>`. The body keeps the `resolved` and the touched files. On the screen it is every contribution's starting title. |
 | `--dry-run` | Do everything up to applying the diff to the clone, print the summaries and the branches, push nothing. It never asks. |
+| `--registry <alias>` | The git registry a named orphan is published to. Needed without a terminal when `registries:` declares more than one git registry. |
+| `--path <path>` | Where a named orphan goes in the registry, instead of `skills/<name>`, `plugins/<name>` or `rules/<name>`. One orphan per run. |
+
+A name that is no managed resource but an **orphan**, a directory under `.claude/skills/` or
+`.claude/rules/` the descriptor does not declare, is published as a new resource. Its tree is copied
+as it is into a shallow clone of a git registry of `registries:`, at `skills/<name>`,
+`plugins/<name>` (a directory with `.claude-plugin/plugin.json`) or `rules/<name>`, or at `--path`,
+and committed on `souk/<skills|plugins|rules>/<name>` with the title
+`<kind>/<name>: new from <project>` and the files in the body. With one git registry it is used;
+with more than one souk asks which, or takes `--registry`; without a terminal and without
+`--registry` it is exit 2. A path the registry already has at its `ref` is exit 2 (`path-exists`),
+and nothing is pushed. Orphans are only taken when named.
+
+The descriptor, the lock and the project are not written: the orphan stays an orphan, and `doctor`
+keeps reporting it, until the merged change is added with `souk skills|plugins|rules add`.
+`--dry-run`, `--yes`, `-m`, the screen and `--json` work as for any contribution.
 
 On a terminal, without `--yes`, `--json` or `--dry-run`, contribute builds every contribution behind
 a spinner and opens the **contribute screen**: the contributions on the left, all picked, each with

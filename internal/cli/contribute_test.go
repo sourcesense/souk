@@ -392,7 +392,6 @@ func TestContributeNamingAnIneligibleResourceIsExitTwoWithTheReason(t *testing.T
 		"viaurl":  "git URL",
 		"viapath": "path registry",
 		"mine":    "unmanaged",
-		"stray":   "no managed resource named",
 		"nosuch":  `"nosuch"`,
 	} {
 		code, _, errOut := run(t, "-C", dir, "contribute", "--yes", name)
