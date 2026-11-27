@@ -1138,7 +1138,7 @@ global flag: it wins wherever it appears, so `souk sync --frozen --version` prin
 exits 0 without syncing. Neither needs a project: they never look for `souk.yaml`. Under `--json` the envelope's `data` is
 `{"version":"1.0.0"}`.
 
-## souk doctor [--fix]
+## souk doctor [--fix | --adopt-orphans]
 
 Everything that is wrong with the project and is not `sync`'s job. It is the only command that
 reads `~/.claude/`, and it only reads. Exit 1 when it found errors, 0 when it found only warnings.
@@ -1173,6 +1173,16 @@ souk: warning: skill "leftover" is under .claude/skills but not declared in souk
                 - skills/leftover
          -> souk sync --prune          (delete it)
 0 errors, 1 warning
+```
+
+`--fix` on a terminal asks, for each orphan, whether to declare it unmanaged; a yes adds it to
+`unmanaged:`. `--adopt-orphans` is a `--fix` that declares every orphan without asking. Off a
+terminal, or with `--json`, `--fix` reports the orphans and leaves them as they are.
+
+```console
+$ souk doctor --adopt-orphans
+declared skills/leftover unmanaged
+0 errors, 0 warnings
 ```
 
 A registry is probed because it is *configured*, not because something uses it. `registry add`
