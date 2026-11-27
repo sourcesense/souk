@@ -9,9 +9,9 @@ import (
 
 const orphanSkill = "---\nname: mine\ndescription: written by hand\n---\nmy body\n"
 
-// orphanProject is a synced project on one git registry with a skill copied by
+// contribOrphanProject is a synced project on one git registry with a skill copied by
 // hand under .claude/skills/ and never declared: an orphan.
-func orphanProject(t *testing.T) (dir, url string) {
+func contribOrphanProject(t *testing.T) (dir, url string) {
 	t.Helper()
 	t.Setenv("GIT_AUTHOR_NAME", "Ada Dev")
 	t.Setenv("GIT_AUTHOR_EMAIL", "ada@example.com")
@@ -42,7 +42,7 @@ func writeOrphan(t *testing.T, dir, under, name string, files map[string]string)
 // twoRegistryOrphanProject is orphanProject with a second git registry, other.
 func twoRegistryOrphanProject(t *testing.T) (dir, url, other string) {
 	t.Helper()
-	dir, url = orphanProject(t)
+	dir, url = contribOrphanProject(t)
 	other = gitRegistry(t, map[string]string{"skills/zeta/SKILL.md": "---\nname: zeta\ndescription: z\n---\nz\n"})
 	p := filepath.Join(dir, DescriptorName)
 	b, err := os.ReadFile(p)
@@ -88,7 +88,7 @@ func TestContributeAnOrphanWithTwoGitRegistriesAsksWhichOne(t *testing.T) {
 
 func TestContributeAnOrphanAtAPathOfItsOwn(t *testing.T) {
 	notty(t)
-	dir, url := orphanProject(t)
+	dir, url := contribOrphanProject(t)
 	if code, _, errOut := run(t, "-C", dir, "contribute", "mine", "--yes", "--path", "tools/mine-skill"); code != ExitOK {
 		t.Fatalf("exit = %d (%q)", code, errOut)
 	}
@@ -100,7 +100,7 @@ func TestContributeAnOrphanAtAPathOfItsOwn(t *testing.T) {
 
 func TestContributeAnOrphanRuleAndPluginGoUnderTheirTypesDirectory(t *testing.T) {
 	notty(t)
-	dir, url := orphanProject(t)
+	dir, url := contribOrphanProject(t)
 	writeOrphan(t, dir, DefaultRulesDir, "style", map[string]string{"style.md": "be terse\n"})
 	writeOrphan(t, dir, DefaultSkillsDir, "kit", map[string]string{".claude-plugin/plugin.json": `{"name":"kit"}` + "\n"})
 	if code, _, errOut := run(t, "-C", dir, "contribute", "style", "kit", "--yes"); code != ExitOK {
@@ -117,7 +117,7 @@ func TestContributeAnOrphanRuleAndPluginGoUnderTheirTypesDirectory(t *testing.T)
 
 func TestContributeAnOrphanIsRefusedWhenThePathExistsInTheRegistry(t *testing.T) {
 	notty(t)
-	dir, url := orphanProject(t)
+	dir, url := contribOrphanProject(t)
 	code, out, errOut := run(t, "-C", dir, "contribute", "mine", "--yes", "--path", "skills/alpha")
 	if code != ExitConfig || !strings.Contains(out+errOut, "skills/alpha already exists") {
 		t.Fatalf("exit = %d, want 2 naming the path: %q\n%s", code, errOut, out)
@@ -129,7 +129,7 @@ func TestContributeAnOrphanIsRefusedWhenThePathExistsInTheRegistry(t *testing.T)
 
 func TestContributeAnOrphanDryRunAsJSON(t *testing.T) {
 	notty(t)
-	dir, url := orphanProject(t)
+	dir, url := contribOrphanProject(t)
 	code, out, errOut := run(t, "-C", dir, "--json", "contribute", "mine", "--dry-run")
 	if code != ExitOK {
 		t.Fatalf("exit = %d (%q)", code, errOut)
@@ -146,7 +146,7 @@ func TestContributeAnOrphanDryRunAsJSON(t *testing.T) {
 
 func TestContributePublishesAnOrphanAsANewSkillAndLeavesItAnOrphan(t *testing.T) {
 	notty(t)
-	dir, url := orphanProject(t)
+	dir, url := contribOrphanProject(t)
 	reg := repoDir(url)
 	head := runGit(t, reg, "rev-parse", "main")
 	before := snapshot(t, dir)
