@@ -22,6 +22,7 @@ type pickNode struct {
 	source    string
 	path      string
 	installed bool
+	mark      string // the action the browser was asked for on it
 	open      bool
 	children  []*pickNode
 }
@@ -119,6 +120,7 @@ type picker struct {
 	filtering bool
 	done      bool
 	readOnly  bool // drawn without pick boxes: a browser tab `add` did not open
+	blurred   bool // drawn without the cursor: the browser's cursor is elsewhere
 }
 
 func newPicker(title string, roots []*pickNode) *picker {
@@ -313,12 +315,12 @@ func (m *picker) body(span int) string {
 	var b strings.Builder
 	top := min(max(m.cursor-span/2, 0), max(len(rows)-span, 0))
 	for i := top; i < min(top+span, len(rows)); i++ {
-		b.WriteString(m.row(rows[i], i == m.cursor) + "\n")
+		b.WriteString(m.row(rows[i], i == m.cursor && !m.blurred) + "\n")
 	}
 	if m.filtering || m.filter.Value() != "" {
 		b.WriteString(m.filter.View() + "\n")
 	}
-	if len(rows) > 0 {
+	if len(rows) > 0 && !m.blurred {
 		desc := rows[min(m.cursor, len(rows)-1)].node.desc
 		b.WriteString(pickDim.Width(max(m.width-2, 20)).Render(desc) + "\n")
 	}
@@ -347,6 +349,8 @@ func (m *picker) row(r pickRow, current bool) string {
 	}
 	label := n.label
 	switch {
+	case n.leaf() && n.mark != "":
+		label += pickDim.Render("  " + n.mark)
 	case n.leaf() && n.installed:
 		label += pickDim.Render("  installed")
 	case !n.leaf():

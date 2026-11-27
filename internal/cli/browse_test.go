@@ -184,3 +184,79 @@ func TestAddPicksOnlyOnItsOwnTab(t *testing.T) {
 		t.Fatalf("descriptor misses gamma or picked off its tab:\n%s", d)
 	}
 }
+
+// actInBrowser drives `souk` on a terminal with keys, then checks that the
+// descriptor is the one the equivalent command writes on a twin project, and
+// that the command was printed.
+func actInBrowser(t *testing.T, twin func(*testing.T) string, keys string, cmd ...string) string {
+	t.Helper()
+	dir, want := twin(t), twin(t)
+	tty(t, keys)
+	code, out, errOut := run(t, "-C", dir)
+	if code != ExitOK {
+		t.Fatalf("exit = %d (%q %q)", code, out, errOut)
+	}
+	if !strings.Contains(out, "souk "+strings.Join(cmd, " ")) {
+		t.Fatalf("the equivalent command was not printed:\n%s", out)
+	}
+	if code, out, errOut := run(t, append([]string{"-C", want}, cmd...)...); code != ExitOK {
+		t.Fatalf("%v: exit = %d (%q %q)", cmd, code, out, errOut)
+	}
+	got := descriptorOf(t, dir)
+	if got != descriptorOf(t, want) {
+		t.Fatalf("the browser wrote\n%s\nthe command writes\n%s", got, descriptorOf(t, want))
+	}
+	return got
+}
+
+// i on an offered skill installs it as `skills add` would; q quits and prints
+// the command.
+func TestTheBrowserInstallsAsAddWould(t *testing.T) {
+	// rows: acme, gamma
+	got := actInBrowser(t, twoRegistries, "j"+"i"+keyQuit,
+		"skills", "add", "--source", "acme", "--include", "skills/gamma")
+	if !strings.Contains(got, "skills/gamma") {
+		t.Fatalf("gamma was not added:\n%s", got)
+	}
+}
+
+// d on a declared skill removes it as `skills rm` would: up from the top of
+// the offers is the project's list.
+func TestTheBrowserRemovesAsRmWould(t *testing.T) {
+	got := actInBrowser(t, twoRegistries, "k"+"d"+keyQuit, "skills", "rm", "alpha")
+	if strings.Contains(got, "skills/alpha") {
+		t.Fatalf("alpha was not removed:\n%s", got)
+	}
+}
+
+// i on an offered preset applies it as `presets apply` would.
+func TestTheBrowserAppliesAPresetAsPresetsApplyWould(t *testing.T) {
+	project := func(t *testing.T) string {
+		return localProject(t, localDefault, map[string]string{
+			"local-registry/skills/beta/SKILL.md": "---\nname: beta\ndescription: b\n---\nb\n",
+			"local-registry/presets/team.yaml":    "version: 1\nregistries:\n  default: ./local-registry\nskills:\n  - source: default\n    include: [skills/beta]\n",
+		})
+	}
+	// tab to presets; rows: default, team
+	got := actInBrowser(t, project, strings.Repeat(keyTab, 4)+"j"+"i"+keyQuit, "presets", "apply", "team")
+	if !strings.Contains(got, "# from preset team") {
+		t.Fatalf("team was not applied:\n%s", got)
+	}
+}
+
+// esc cancels what was asked: nothing is run, nothing printed; i asked twice
+// is taken back.
+func TestTheBrowserDoesNothingOnEscOrWhenTakenBack(t *testing.T) {
+	for _, keys := range []string{"j" + "i" + keyEsc, "j" + "i" + "i" + keyQuit} {
+		dir := twoRegistries(t)
+		before := descriptorOf(t, dir)
+		tty(t, keys)
+		code, out, errOut := run(t, "-C", dir)
+		if code != ExitOK || out != "" {
+			t.Fatalf("%q: exit = %d (%q %q)", keys, code, out, errOut)
+		}
+		if got := descriptorOf(t, dir); got != before {
+			t.Fatalf("%q: descriptor changed:\n%s", keys, got)
+		}
+	}
+}

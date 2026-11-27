@@ -196,7 +196,8 @@ $ souk bundles ls -a
 
 On a terminal, `souk` with no command opens the same listings as a browser: one tab each for skills,
 plugins, rules, bundles, presets and registries, what the project has above what its registries
-offer. It only reads; `q` quits. See [the browser](docs/commands.md#souk-the-browser).
+offer. `i` installs or applies, `d` removes; `q` quits, then prints and runs the equivalent
+commands, and `esc` quits doing nothing. See [the browser](docs/commands.md#souk-the-browser).
 
 ### 4. Add
 
