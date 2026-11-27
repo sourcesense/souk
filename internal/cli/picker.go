@@ -118,6 +118,7 @@ type picker struct {
 	filter    textinput.Model
 	filtering bool
 	done      bool
+	readOnly  bool // drawn without pick boxes: a browser tab `add` did not open
 }
 
 func newPicker(title string, roots []*pickNode) *picker {
@@ -296,12 +297,20 @@ func (m *picker) View() string {
 	if m.done {
 		return ""
 	}
-	rows := m.rows()
 	var b strings.Builder
 	b.WriteString(pickGroup.Render(m.title) + "\n")
 	// the window of rows around the cursor that fits above the help and the
 	// description
-	span := max(m.height-6, 3)
+	b.WriteString(m.body(max(m.height-6, 3)))
+	b.WriteString(pickDim.Render("space pick  ←/→ fold  / filter  ctrl+a all  enter confirm  esc cancel"))
+	return b.String()
+}
+
+// body is the tree without its title and help: span rows around the cursor,
+// the filter and the description of the row under the cursor.
+func (m *picker) body(span int) string {
+	rows := m.rows()
+	var b strings.Builder
 	top := min(max(m.cursor-span/2, 0), max(len(rows)-span, 0))
 	for i := top; i < min(top+span, len(rows)); i++ {
 		b.WriteString(m.row(rows[i], i == m.cursor) + "\n")
@@ -313,7 +322,6 @@ func (m *picker) View() string {
 		desc := rows[min(m.cursor, len(rows)-1)].node.desc
 		b.WriteString(pickDim.Width(max(m.width-2, 20)).Render(desc) + "\n")
 	}
-	b.WriteString(pickDim.Render("space pick  ←/→ fold  / filter  ctrl+a all  enter confirm  esc cancel"))
 	return b.String()
 }
 
@@ -349,6 +357,9 @@ func (m *picker) row(r pickRow, current bool) string {
 		label = fold + pickGroup.Render(label) + pickDim.Render(fmt.Sprintf("  %d/%d", picked, len(free)))
 	}
 	line := strings.Repeat("  ", r.depth) + box + " " + label
+	if m.readOnly {
+		line = strings.Repeat("  ", r.depth) + label
+	}
 	if current {
 		return pickCursor.Render("›") + " " + line
 	}

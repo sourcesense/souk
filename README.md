@@ -194,6 +194,10 @@ $ souk bundles ls -a
 ╰──────────┴──────────┴─────────────────────────────────────────────────╯
 ```
 
+On a terminal, `souk` with no command opens the same listings as a browser: one tab each for skills,
+plugins, rules, bundles, presets and registries, what the project has above what its registries
+offer. It only reads; `q` quits. See [the browser](docs/commands.md#souk-the-browser).
+
 ### 4. Add
 
 Each `add` edits `souk.yaml` and then syncs.
@@ -443,7 +447,8 @@ Global flags:
 ```
 
 `souk <command> --help` and `souk <command> <subcommand> --help` print the same detail for one
-level; a group command with no subcommand prints its own help.
+level; a group command with no subcommand prints its own help. `souk` with no command prints this
+screen off a terminal, and opens [the browser](docs/commands.md#souk-the-browser) on one.
 
 ### init
 

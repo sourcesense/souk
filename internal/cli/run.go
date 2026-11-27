@@ -110,6 +110,19 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		if g.Help {
 			return reportHelp(g, topHelp(), stdout, stderr)
 		}
+		// On a terminal, inside a project, no command is the browser.
+		if interactive(g) {
+			if dir, err := startDir(g); err == nil {
+				if _, err := FindRoot(dir); err == nil {
+					r := newReporter(g, "", stdout, stderr)
+					if err := runBrowse(g, r); err != nil {
+						r.Diag(diagOf(err))
+						return r.Finish(codeOf(err))
+					}
+					return r.Finish(ExitOK)
+				}
+			}
+		}
 		r := newReporter(g, "", stdout, stderr)
 		r.Diag(Diagnostic{Level: LevelError, Code: "no-command", Message: "no command given"})
 		if !g.JSON {

@@ -1,0 +1,186 @@
+package cli
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	tea "github.com/charmbracelet/bubbletea"
+)
+
+// `souk` alone on a terminal opens the browser instead of the help, and
+// quitting it leaves the project as it was: the descriptor byte for byte, and
+// no lock written.
+func TestBareSoukOnATerminalOpensTheBrowserAndTouchesNothing(t *testing.T) {
+	dir := twoRegistries(t)
+	before := descriptorOf(t, dir)
+	tty(t, keyQuit)
+	code, out, errOut := run(t, "-C", dir)
+	if code != ExitOK {
+		t.Fatalf("exit = %d (%q %q)", code, out, errOut)
+	}
+	if strings.Contains(errOut, "Usage:") || out != "" {
+		t.Fatalf("the browser printed something:\n%s\n%s", out, errOut)
+	}
+	if got := descriptorOf(t, dir); got != before {
+		t.Fatalf("descriptor changed:\n%s", got)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "souk.lock")); err == nil {
+		t.Fatal("the browser wrote a lock")
+	}
+}
+
+func TestBareSoukOffATerminalPrintsTheHelp(t *testing.T) {
+	dir := twoRegistries(t)
+	notty(t)
+	code, _, errOut := run(t, "-C", dir)
+	if code != ExitConfig || !strings.Contains(errOut, "Usage:") {
+		t.Fatalf("exit = %d (%q)", code, errOut)
+	}
+}
+
+// browserOf loads the browser on a project the way `souk` does.
+func browserOf(t *testing.T, dir, open string) *browser {
+	t.Helper()
+	g := Globals{Dir: dir}
+	d, err := loadProject(g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tabs, err := loadBrowser(g, d, newReporter(g, "", &strings.Builder{}, &strings.Builder{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return newBrowser(tabs, open)
+}
+
+func pressIn(b *browser, keys ...string) {
+	for _, k := range keys {
+		b.Update(keyMsg(k))
+	}
+}
+
+func TestTheBrowserHasSixTabs(t *testing.T) {
+	view := browserOf(t, twoRegistries(t), "skills").View()
+	for _, tab := range []string{"skills", "plugins", "rules", "bundles", "presets", "registries"} {
+		if !strings.Contains(view, tab) {
+			t.Fatalf("the browser misses the %s tab:\n%s", tab, view)
+		}
+	}
+}
+
+// The skills tab shows the declared skill with its state, and every skill the
+// registries offer, the declared one marked.
+func TestTheSkillsTabShowsTheProjectAndTheOffers(t *testing.T) {
+	view := browserOf(t, twoRegistries(t), "skills").View()
+	for _, want := range []string{"alpha", StateMissing, "acme", "gamma", "default", "beta", "installed"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("the skills tab misses %q:\n%s", want, view)
+		}
+	}
+	if strings.Contains(view, "golang") {
+		t.Fatalf("the skills tab shows a rule:\n%s", view)
+	}
+}
+
+// tab walks the tabs in order and shift+tab walks them back; each shows its
+// own type, the project's half and the registries' half.
+func TestEachTabShowsItsOwnType(t *testing.T) {
+	dir := localProject(t, "version: 1\nregistries:\n  default: ./local-registry\n"+
+		"rules:\n  - source: default\n    include: [rules/golang]\n"+
+		"# from preset default@abc\nbundles:\n  - name: tools\n    source: default\n", map[string]string{
+		"local-registry/skills/beta/SKILL.md":                   "---\nname: beta\ndescription: b\n---\nb\n",
+		"local-registry/rules/golang/golang.md":                 "use gofmt\n",
+		"local-registry/rules/python/python.md":                 "use ruff\n",
+		"local-registry/bundles/tools/Taskfile.yaml":            "version: '3'\n",
+		"local-registry/bundles/lint/Taskfile.yaml":             "version: '3'\n",
+		"local-registry/presets/team.yaml":                      "registries: {}\n",
+		"local-registry/plugins/kit/.claude-plugin/plugin.json": `{"name":"kit"}`,
+	})
+	b := browserOf(t, dir, "skills")
+	wants := []struct {
+		tab  string
+		want []string
+	}{
+		{"skills", []string{"beta"}},
+		{"plugins", []string{"kit"}},
+		{"rules", []string{"golang", "python"}},
+		{"bundles", []string{"tools", "lint"}},
+		{"presets", []string{"default@abc", "team"}},
+		{"registries", []string{"default", "./local-registry"}},
+	}
+	for i, w := range wants {
+		if i > 0 {
+			pressIn(b, "tab")
+		}
+		view := b.View()
+		if !strings.Contains(view, "["+w.tab+"]") {
+			t.Fatalf("tab %d is not %s:\n%s", i, w.tab, view)
+		}
+		for _, s := range w.want {
+			if !strings.Contains(view, s) {
+				t.Fatalf("the %s tab misses %q:\n%s", w.tab, s, view)
+			}
+		}
+	}
+	b.Update(tea.KeyMsg{Type: tea.KeyShiftTab})
+	if view := b.View(); !strings.Contains(view, "[presets]") {
+		t.Fatalf("shift+tab did not go back:\n%s", view)
+	}
+	pressIn(b, "tab", "tab")
+	if view := b.View(); !strings.Contains(view, "[skills]") {
+		t.Fatalf("tab did not wrap around:\n%s", view)
+	}
+}
+
+// Read-only: space and enter pick nothing, and q quits with nothing picked.
+func TestTheBrowserPicksNothingAndQuitsOnQ(t *testing.T) {
+	b := browserOf(t, twoRegistries(t), "skills")
+	pressIn(b, "j", " ", "enter")
+	if b.quit || b.tab().offers.done || len(b.tab().offers.selected) > 0 {
+		t.Fatal("a read-only tab picked")
+	}
+	if strings.Contains(b.View(), "[ ]") {
+		t.Fatalf("a read-only tab draws pick boxes:\n%s", b.View())
+	}
+	pressIn(b, "q")
+	if !b.quit || b.View() != "" {
+		t.Fatalf("q did not quit: %q", b.View())
+	}
+}
+
+// `bundles add` with no names opens the browser on the bundles tab, where
+// nothing is picked: quitting it writes nothing. Off a terminal it still needs
+// a name.
+func TestBundlesAddWithNothingNamedOpensTheBrowser(t *testing.T) {
+	dir := localProject(t, localDefault, map[string]string{
+		"local-registry/bundles/tools/Taskfile.yaml": "version: '3'\n",
+	})
+	before := descriptorOf(t, dir)
+	tty(t, keySpace+keyEnter+keyQuit)
+	if code, out, errOut := run(t, "-C", dir, "bundles", "add"); code != ExitOK {
+		t.Fatalf("exit = %d (%q %q)", code, out, errOut)
+	}
+	if got := descriptorOf(t, dir); got != before {
+		t.Fatalf("descriptor changed:\n%s", got)
+	}
+	notty(t)
+	if code, _, errOut := run(t, "-C", dir, "bundles", "add"); code != ExitConfig || !strings.Contains(errOut, "needs the name") {
+		t.Fatalf("exit = %d (%q)", code, errOut)
+	}
+}
+
+// On the tab `add` opened on, space and enter pick as the picker did; on any
+// other tab they pick nothing.
+func TestAddPicksOnlyOnItsOwnTab(t *testing.T) {
+	dir := twoRegistries(t)
+	// tab to rules, try to pick golang there, round to skills; rows: acme, gamma
+	tty(t, keyTab+keyTab+"j"+keySpace+strings.Repeat(keyTab, 4)+"j"+keySpace+keyEnter)
+	if code, out, errOut := run(t, "-C", dir, "skills", "add", "--no-sync"); code != ExitOK {
+		t.Fatalf("exit = %d (%q %q)", code, out, errOut)
+	}
+	if d := descriptorOf(t, dir); !strings.Contains(d, "skills/gamma") || strings.Contains(d, "golang") {
+		t.Fatalf("descriptor misses gamma or picked off its tab:\n%s", d)
+	}
+}
