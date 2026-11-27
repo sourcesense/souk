@@ -16,6 +16,7 @@ Usage: souk [global flags] <command> [arguments]
 
 Commands:
   bundles     add, remove or list declared bundles
+  completion  print the shell completion script for zsh, bash or fish
   contribute  send the edits made to managed resources back to their registry
   doctor      report what is wrong with the project, and --fix what is mechanical
   init        create souk.yaml in the current project and apply the default preset
@@ -372,7 +373,7 @@ Nothing to re-resolve: no git source is selected.
 Everything is up to date.
 ```
 
-## souk contribute [--yes] [--dry-run] [-m &lt;title&gt;] [&lt;name&gt;...]
+## souk contribute [--yes] [--dry-run] [-m &lt;title&gt;] [--registry &lt;alias&gt;] [--path &lt;path&gt;] [&lt;name&gt;...]
 
 Send the edits made to managed resources back to the registry they come from. A resource is
 **diverged** when its materialised tree differs from the digest the lock records: the same test
@@ -401,6 +402,22 @@ fine.
 | `--yes` | Push every contribution without opening the screen. The summary and the warning are still printed. |
 | `-m <title>` | Replace the commit title, `<kind>/<name>: changes from <project>`. The body keeps the `resolved` and the touched files. On the screen it is every contribution's starting title. |
 | `--dry-run` | Do everything up to applying the diff to the clone, print the summaries and the branches, push nothing. It never asks. |
+| `--registry <alias>` | The git registry a named orphan is published to. Needed without a terminal when `registries:` declares more than one git registry. |
+| `--path <path>` | Where a named orphan goes in the registry, instead of `skills/<name>`, `plugins/<name>` or `rules/<name>`. One orphan per run. |
+
+A name that is no managed resource but an **orphan**, a directory under `.claude/skills/` or
+`.claude/rules/` the descriptor does not declare, is published as a new resource. Its tree is copied
+as it is into a shallow clone of a git registry of `registries:`, at `skills/<name>`,
+`plugins/<name>` (a directory with `.claude-plugin/plugin.json`) or `rules/<name>`, or at `--path`,
+and committed on `souk/<skills|plugins|rules>/<name>` with the title
+`<kind>/<name>: new from <project>` and the files in the body. With one git registry it is used;
+with more than one souk asks which, or takes `--registry`; without a terminal and without
+`--registry` it is exit 2. A path the registry already has at its `ref` is exit 2 (`path-exists`),
+and nothing is pushed. Orphans are only taken when named.
+
+The descriptor, the lock and the project are not written: the orphan stays an orphan, and `doctor`
+keeps reporting it, until the merged change is added with `souk skills|plugins|rules add`.
+`--dry-run`, `--yes`, `-m`, the screen and `--json` work as for any contribution.
 
 On a terminal, without `--yes`, `--json` or `--dry-run`, contribute builds every contribution behind
 a spinner and opens the **contribute screen**: the contributions on the left, all picked, each with
@@ -1177,7 +1194,29 @@ global flag: it wins wherever it appears, so `souk sync --frozen --version` prin
 exits 0 without syncing. Neither needs a project: they never look for `souk.yaml`. Under `--json` the envelope's `data` is
 `{"version":"1.0.0"}`.
 
-## souk doctor [--fix]
+## souk completion &lt;zsh|bash|fish&gt;
+
+Prints the completion script for one shell on stdout:
+
+```sh
+eval "$(souk completion bash)"      # ~/.bashrc
+source <(souk completion zsh)       # ~/.zshrc, after compinit
+souk completion fish | source       # ~/.config/fish/config.fish
+```
+
+For zsh the script can also be saved as `_souk` in a directory on `$fpath`.
+
+The script completes the commands, the subcommands of every group, each command's flags and the
+global flags. The arguments of `souk update`, of `skills|rules|plugins|bundles rm`, of
+`skills|rules|bundles update` and of `skills|rules info` complete the names of that type that
+`souk.yaml` declares (a glob entry contributes the names the lock records), and
+`registry rm` completes the declared aliases. Names come from the project the shell is in, or the
+one `-C` names; outside a project only commands and flags complete. A flag's value and `-C`'s
+directory fall back to the shell's file completion. Neither the script nor the completion reads a
+registry or the network. Under `--json` the envelope's `data` is `{"shell": ..., "script": ...}`.
+Any other shell is exit 2.
+
+## souk doctor [--fix | --adopt-orphans]
 
 Everything that is wrong with the project and is not `sync`'s job. It is the only command that
 reads `~/.claude/`, and it only reads. Exit 1 when it found errors, 0 when it found only warnings.
@@ -1212,6 +1251,16 @@ souk: warning: skill "leftover" is under .claude/skills but not declared in souk
                 - skills/leftover
          -> souk sync --prune          (delete it)
 0 errors, 1 warning
+```
+
+`--fix` on a terminal asks, for each orphan, whether to declare it unmanaged; a yes adds it to
+`unmanaged:`. `--adopt-orphans` is a `--fix` that declares every orphan without asking. Off a
+terminal, or with `--json`, `--fix` reports the orphans and leaves them as they are.
+
+```console
+$ souk doctor --adopt-orphans
+declared skills/leftover unmanaged
+0 errors, 0 warnings
 ```
 
 A registry is probed because it is *configured*, not because something uses it. `registry add`

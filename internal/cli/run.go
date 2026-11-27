@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"fmt"
 	"io"
 	"strings"
 )
@@ -44,21 +45,25 @@ var commands = map[string]command{
 		{"--yes", "", "push without asking; the summary and the warning are still printed"},
 		{"--dry-run", "", "print the summaries and the branches that would be pushed; ask nothing, push nothing"},
 		{"-m", "<title>", "replace the commit title; the body keeps the resolved and the touched files"},
+		{"--registry", "<alias>", "the git registry a named orphan is published to, when the descriptor declares more than one"},
+		{"--path", "<path>", "where a named orphan goes in the registry, instead of skills/, plugins/ or rules/<name>"},
 	}},
 	"init": {summary: "create souk.yaml in the current project and apply the default preset", run: runInit, flags: []flag{
 		{"--preset", "<location|name>", "apply this preset instead of the default one (or $SOUK_DEFAULT_PRESET); repeatable, the first one a location"},
 		{"--no-preset", "", "apply no preset: write `registries: {}`"},
 	}},
 	"doctor": {summary: "report what is wrong with the project, and --fix what is mechanical", run: runDoctor, flags: []flag{
-		{"--fix", "", "repair what can be repaired mechanically, short-form entries included"},
+		{"--fix", "", "repair what can be repaired mechanically, short-form entries included; on a terminal, ask for each orphan whether to declare it unmanaged"},
+		{"--adopt-orphans", "", "--fix, declaring every orphan unmanaged without asking"},
 	}},
-	"skills":   {summary: "add, remove or update declared skills", subs: typeSubcommands(TypeSkill, "skills"), run: typeCommand(TypeSkill, "skills")},
-	"rules":    {summary: "add, remove or update declared rules", subs: typeSubcommands(TypeRule, "rules"), run: typeCommand(TypeRule, "rules")},
-	"plugins":  {summary: "add, remove or list declared plugins", subs: pluginSubcommands, run: typeCommand(TypePlugin, "plugins")},
-	"bundles":  {summary: "add, remove or list declared bundles", subs: bundleSubcommands, run: runBundles},
-	"presets":  {summary: "apply a preset, or list what the registries publish", subs: presetSubcommands, run: runPresets},
-	"registry": {summary: "list, add or remove registry aliases", subs: registrySubcommands, run: runRegistry},
-	"version":  {summary: "print the version, also available as --version", run: runVersion},
+	"skills":     {summary: "add, remove or update declared skills", subs: typeSubcommands(TypeSkill, "skills"), run: typeCommand(TypeSkill, "skills")},
+	"rules":      {summary: "add, remove or update declared rules", subs: typeSubcommands(TypeRule, "rules"), run: typeCommand(TypeRule, "rules")},
+	"plugins":    {summary: "add, remove or list declared plugins", subs: pluginSubcommands, run: typeCommand(TypePlugin, "plugins")},
+	"bundles":    {summary: "add, remove or list declared bundles", subs: bundleSubcommands, run: runBundles},
+	"presets":    {summary: "apply a preset, or list what the registries publish", subs: presetSubcommands, run: runPresets},
+	"registry":   {summary: "list, add or remove registry aliases", subs: registrySubcommands, run: runRegistry},
+	"version":    {summary: "print the version, also available as --version", run: runVersion},
+	"completion": {summary: "print the shell completion script for zsh, bash or fish", args: "<zsh|bash|fish>", run: runCompletion},
 }
 
 var presetSubcommands = []subcommand{
@@ -92,6 +97,14 @@ func runVersion(g Globals, args []string, r *Reporter) error {
 
 // Run executes one invocation and returns the process exit code.
 func Run(args []string, stdout, stderr io.Writer) int {
+	// The hidden endpoint the completion scripts call: before the globals are
+	// parsed, because its arguments are the words of another invocation.
+	if len(args) > 0 && args[0] == "__complete" {
+		for _, c := range completions(args[1:]) {
+			fmt.Fprintln(stdout, c)
+		}
+		return ExitOK
+	}
 	g, rest, err := parseGlobals(args)
 	if err != nil {
 		r := newReporter(g, "", stdout, stderr)

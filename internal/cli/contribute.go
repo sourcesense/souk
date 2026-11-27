@@ -30,6 +30,7 @@ type contribution struct {
 	patch  string // the diff the commit applies, paths as in the registry
 	note   string // what the contribution leaves out, a bundle's seeded files
 	moved  string // set when the registry's ref is ahead of the lock's resolved
+	orphan bool   // a new resource from an orphan, not an edit to a managed one
 	ident  []string
 	// The commit message: the title, an optional description, then the tail
 	// souk always writes, the resolved revision and the touched files.
@@ -69,7 +70,7 @@ func (c contribution) row(outcome string) contributeRow {
 
 func runContribute(g Globals, args []string, r *Reporter) error {
 	yes, dryRun := false, false
-	title := ""
+	title, regPath, registry := "", "", ""
 	var names []string
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -84,6 +85,20 @@ func runContribute(g Globals, args []string, r *Reporter) error {
 			}
 			i++
 			title = args[i]
+		case a == "--path" || a == "--registry":
+			if i+1 >= len(args) || strings.TrimSpace(args[i+1]) == "" {
+				return errf(ExitConfig, "missing-value", "%s needs a value", a)
+			}
+			i++
+			if a == "--registry" {
+				registry = args[i]
+				continue
+			}
+			p, err := registryPathFlag(args[i])
+			if err != nil {
+				return err
+			}
+			regPath = p
 		case strings.HasPrefix(a, "-"):
 			return errf(ExitConfig, "unexpected-argument", "contribute does not accept %s", a)
 		default:
@@ -102,9 +117,27 @@ func runContribute(g Globals, args []string, r *Reporter) error {
 	}
 	defer done()
 
-	candidates, skipped, clean, err := selectContributions(d, s.prev, names)
+	candidates, orphaned, skipped, clean, err := selectContributions(d, s.prev, names)
 	if err != nil {
 		return err
+	}
+	if (regPath != "" || registry != "") && len(orphaned) == 0 {
+		return errf(ExitConfig, "unexpected-argument", "--path and --registry apply only to an orphan named on the command line")
+	}
+	if regPath != "" && len(orphaned) > 1 {
+		return errf(ExitConfig, "unexpected-argument", "--path names one directory: contribute one orphan at a time with it")
+	}
+	// Each orphan's registry is settled before anything is built: a question
+	// never interrupts the spinner.
+	aliases := make([]string, len(orphaned))
+	for i := range orphaned {
+		if aliases[i], err = pickRegistry(g, r, d, orphaned[i], registry); err != nil {
+			return err
+		}
+		orphaned[i].Path = registryPath(orphaned[i].Type, orphaned[i].Name)
+		if regPath != "" {
+			orphaned[i].Path = regPath
+		}
 	}
 	for _, res := range clean {
 		r.Printf("%s %s is not diverged: nothing to contribute.", res.Type, res.Name)
@@ -116,7 +149,7 @@ func runContribute(g Globals, args []string, r *Reporter) error {
 			data.Resources = append(data.Resources, contributeRow{Type: sk.res.Type, Name: sk.res.Name, Outcome: "skipped", Reason: sk.reason})
 		}
 	}
-	if len(candidates) == 0 {
+	if len(candidates) == 0 && len(orphaned) == 0 {
 		if len(clean) == 0 {
 			r.Printf("Nothing to contribute: no managed resource differs from the lock.")
 		}
@@ -147,6 +180,17 @@ func runContribute(g Globals, args []string, r *Reporter) error {
 		}
 	}()
 	build := func(*Reporter) {
+		for i, res := range orphaned {
+			c, rm, err := s.orphanContribution(res, aliases[i], project, title)
+			if rm != nil {
+				rms = append(rms, rm)
+			}
+			if err != nil {
+				failed = append(failed, failure{res, err})
+				continue
+			}
+			built = append(built, c)
+		}
 		for i, res := range candidates {
 			c, rm, err := s.contribution(res, project, title, filepath.Join(scratch, strconv.Itoa(i)))
 			if rm != nil {
@@ -162,7 +206,7 @@ func runContribute(g Globals, args []string, r *Reporter) error {
 	// A terminal, and nobody said --yes: the contribute screen asks.
 	screen := !dryRun && !yes
 	if screen {
-		withSpinner(r, "Preparing "+plural(len(candidates), "contribution"), build)
+		withSpinner(r, "Preparing "+plural(len(candidates)+len(orphaned), "contribution"), build)
 	} else {
 		build(r)
 	}
@@ -182,7 +226,9 @@ func runContribute(g Globals, args []string, r *Reporter) error {
 		}
 		r.Printf("Nothing was pushed: --dry-run.")
 	} else {
-		r.Printf("%s", syncWarning)
+		if slices.ContainsFunc(built, func(c contribution) bool { return !c.orphan }) {
+			r.Printf("%s", syncWarning)
+		}
 		push := func(c contribution) error {
 			if err := pushBranch(c.clone, c.branch); err != nil {
 				return errf(ExitNetwork, "push-rejected", "the registry %s rejected the push of %s: %v", c.url, c.branch, err)
@@ -311,7 +357,7 @@ func notContributable(d *Descriptor, res Resource) string {
 // diverged (clean). A diverged resource is the state `doctor` reports as
 // digest-drifted, judged by the same comparison. Names are resolved across
 // skills, rules and bundles; an unknown, ambiguous or ineligible name is exit 2.
-func selectContributions(d *Descriptor, lock *Lock, names []string) (todo []Resource, skipped []skip, clean []Resource, err error) {
+func selectContributions(d *Descriptor, lock *Lock, names []string) (todo, orphaned []Resource, skipped []skip, clean []Resource, err error) {
 	var resources []Resource
 	if lock == nil {
 		resources, err = d.Resources()
@@ -319,7 +365,7 @@ func selectContributions(d *Descriptor, lock *Lock, names []string) (todo []Reso
 		resources, err = d.ResourcesFromLock(lock)
 	}
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	diverged := func(res Resource) bool { return lock != nil && d.state(res, lock) == StateDrifted }
 
@@ -334,7 +380,7 @@ func selectContributions(d *Descriptor, lock *Lock, names []string) (todo []Reso
 				todo = append(todo, res)
 			}
 		}
-		return todo, skipped, nil, nil
+		return todo, nil, skipped, nil, nil
 	}
 
 	var picked []Resource
@@ -351,17 +397,23 @@ func selectContributions(d *Descriptor, lock *Lock, names []string) (todo []Reso
 			for i, res := range found {
 				types[i] = res.Type
 			}
-			return nil, nil, nil, errf(ExitConfig, "ambiguous-name",
+			return nil, nil, nil, nil, errf(ExitConfig, "ambiguous-name",
 				"%q is ambiguous: it is the name of a %s", name, strings.Join(types, " and a "))
 		case len(found) == 0:
 			for _, ref := range d.Unmanaged {
 				if _, n := unmanagedType(ref); strings.EqualFold(n, name) {
-					return nil, nil, nil, errf(ExitConfig, "not-contributable",
+					return nil, nil, nil, nil, errf(ExitConfig, "not-contributable",
 						"%q is unmanaged: it is the project's own and is never contributed", name)
 				}
 			}
-			return nil, nil, nil, errf(ExitConfig, "unknown-resource",
-				"no managed resource named %q is declared in %s", name, DescriptorName)
+			if o, ok := orphanNamed(d, lock, resources, name); ok {
+				if !slices.ContainsFunc(orphaned, func(p Resource) bool { return p.Type == o.Type && p.Name == o.Name }) {
+					orphaned = append(orphaned, o)
+				}
+				continue
+			}
+			return nil, nil, nil, nil, errf(ExitConfig, "unknown-resource",
+				"no managed resource named %q is declared in %s, and no orphan has that name", name, DescriptorName)
 		}
 		if !slices.ContainsFunc(picked, func(p Resource) bool { return p.Type == found[0].Type && p.Name == found[0].Name }) {
 			picked = append(picked, found[0])
@@ -369,7 +421,7 @@ func selectContributions(d *Descriptor, lock *Lock, names []string) (todo []Reso
 	}
 	for _, res := range picked {
 		if why := notContributable(d, res); why != "" {
-			return nil, nil, nil, errf(ExitConfig, "not-contributable", "%s %s is not contributable: %s", res.Type, res.Name, why)
+			return nil, nil, nil, nil, errf(ExitConfig, "not-contributable", "%s %s is not contributable: %s", res.Type, res.Name, why)
 		}
 		if diverged(res) {
 			todo = append(todo, res)
@@ -377,7 +429,7 @@ func selectContributions(d *Descriptor, lock *Lock, names []string) (todo []Reso
 			clean = append(clean, res)
 		}
 	}
-	return todo, nil, clean, nil
+	return todo, orphaned, nil, clean, nil
 }
 
 // contribution builds the branch for one resource: the diff between the tree
@@ -426,14 +478,8 @@ func (s *syncer) contribution(res Resource, project, title, scratch string) (con
 	kind := res.Type + "s"
 	remote := remoteURL(res.Source.Fetch)
 	branch := "souk/" + kind + "/" + res.Name
-	// A branch that exists is a contribution already under review: it is never
-	// touched, and pushing over it would fail late and less clearly.
-	if out, err := git(clone, "ls-remote", "--heads", "origin", "refs/heads/"+branch); err != nil {
-		return contribution{}, rm, errf(ExitNetwork, "branch-check-failed", "cannot look for %s on %s: %s",
-			branch, remote, redact(err.Error()))
-	} else if out != "" {
-		return contribution{}, rm, errf(ExitConfig, "branch-exists",
-			"%s already exists on %s: merge or delete it, then contribute again", branch, remote)
+	if err := branchFree(clone, branch, remote); err != nil {
+		return contribution{}, rm, err
 	}
 	patch, _, _, err := diffTrees(scratch, res.Path, pristine, current)
 	if err != nil {
@@ -475,16 +521,8 @@ func (s *syncer) contribution(res Resource, project, title, scratch string) (con
 	for _, f := range files {
 		tail += "- " + f + "\n"
 	}
-	// The clone is in a temp directory, so it does not see the project's own
-	// .git/config: the identity is read from the project and handed over.
-	var ident []string
-	for _, key := range []string{"user.name", "user.email"} {
-		if v, err := git(s.d.Root, "config", key); err == nil && v != "" {
-			ident = append(ident, "-c", key+"="+v)
-		}
-	}
 	c := contribution{res: res, clone: clone, branch: branch, stat: stat, url: remote, pr: pullRequestURL(remote, branch),
-		patch: patch, ident: ident, title: title, tail: tail}
+		patch: patch, title: title, tail: tail}
 	if head, err := git(clone, "rev-parse", "HEAD"); err == nil && entry.Resolved != "" && head != entry.Resolved {
 		c.moved = fmt.Sprintf("%s of %s is at %s, the lock at %s: the edit is applied on top of it; `souk update` brings the project level",
 			ref, where, abbrev(head), abbrev(entry.Resolved))
@@ -494,16 +532,46 @@ func (s *syncer) contribution(res Resource, project, title, scratch string) (con
 		c.note = fmt.Sprintf("%s/%s/ is not contributable: seeded files have no digest, so souk cannot tell what changed in them",
 			s.d.ResourcesDir, res.Name)
 	}
-	commit := append(slices.Clone(ident), "commit", "--quiet", "-m", c.message())
-	for _, args := range [][]string{
-		{"checkout", "--quiet", "-b", branch},
-		commit,
-	} {
-		if _, err := git(clone, args...); err != nil {
-			return contribution{}, rm, errf(ExitConfig, "commit-failed", "cannot commit %s: %v", branch, err)
-		}
+	if err := s.commitBranch(&c); err != nil {
+		return contribution{}, rm, err
 	}
 	return c, rm, nil
+}
+
+// branchFree refuses a branch that exists on the registry: it is a
+// contribution already under review, never touched, and pushing over it would
+// fail late and less clearly.
+func branchFree(clone, branch, remote string) error {
+	if out, err := git(clone, "ls-remote", "--heads", "origin", "refs/heads/"+branch); err != nil {
+		return errf(ExitNetwork, "branch-check-failed", "cannot look for %s on %s: %s",
+			branch, remote, redact(err.Error()))
+	} else if out != "" {
+		return errf(ExitConfig, "branch-exists",
+			"%s already exists on %s: merge or delete it, then contribute again", branch, remote)
+	}
+	return nil
+}
+
+// commitBranch commits what is staged in c's clone on a new branch, as the
+// identity of the project's git config.
+func (s *syncer) commitBranch(c *contribution) error {
+	// The clone is in a temp directory, so it does not see the project's own
+	// .git/config: the identity is read from the project and handed over.
+	for _, key := range []string{"user.name", "user.email"} {
+		if v, err := git(s.d.Root, "config", key); err == nil && v != "" {
+			c.ident = append(c.ident, "-c", key+"="+v)
+		}
+	}
+	commit := append(slices.Clone(c.ident), "commit", "--quiet", "-m", c.message())
+	for _, args := range [][]string{
+		{"checkout", "--quiet", "-b", c.branch},
+		commit,
+	} {
+		if _, err := git(c.clone, args...); err != nil {
+			return errf(ExitConfig, "commit-failed", "cannot commit %s: %v", c.branch, err)
+		}
+	}
+	return nil
 }
 
 // amend rewrites the commit's message with the one the screen edited.

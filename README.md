@@ -422,6 +422,7 @@ Usage: souk [global flags] <command> [arguments]
 
 Commands:
   bundles     add, remove or list declared bundles
+  completion  print the shell completion script for zsh, bash or fish
   contribute  send the edits made to managed resources back to their registry
   doctor      report what is wrong with the project, and --fix what is mechanical
   init        create souk.yaml in the current project and apply the default preset
@@ -657,7 +658,7 @@ $ souk registry ls
 ### contribute
 
 ```
-souk contribute [--yes] [--dry-run] [-m <title>] [<name>...]
+souk contribute [--yes] [--dry-run] [-m <title>] [--registry <alias>] [--path <path>] [<name>...]
 ```
 
 Sends the edits made to managed resources back to the registry they come from: one branch per
@@ -675,6 +676,8 @@ GitHub registry, otherwise the registry URL and the branch name.
 | `--yes` | push without asking; required when there is no terminal |
 | `--dry-run` | print the summaries and the branches that would be pushed; push nothing |
 | `-m <title>` | replace the commit title |
+| `--registry <alias>` | the git registry a named orphan is published to |
+| `--path <path>` | where a named orphan goes in the registry |
 
 ```console
 $ echo "a local tweak" >> .claude/skills/changelog/SKILL.md
@@ -714,6 +717,19 @@ Not contributable, skipped:
 Nothing to contribute: no managed resource differs from the lock.
 ```
 
+Naming an orphan publishes it as a new resource of a git registry in `registries:`, at
+`skills/<name>`, `plugins/<name>` or `rules/<name>`, or at `--path`, on the branch
+`souk/<skills|plugins|rules>/<name>`. With more than one git registry souk asks which one, or takes
+`--registry`. A path the registry already has is refused, exit 2. The descriptor is not written: the
+orphan stays an orphan until the merged change is added.
+
+```console
+$ souk contribute my-notes --yes
+skill/my-notes: 2 files changed, 12 insertions(+), 0 deletions(-)
+skill/my-notes: new at skills/my-notes of registry team; it stays an orphan until the merged change is added
+skill/my-notes: file:///tmp/team-registry (branch souk/skills/my-notes)
+```
+
 Naming a skipped resource is an error, exit 2. Exit 0 when done or when nothing is diverged, 2 for an invocation or
 configuration error (an ambiguous name, an existing branch, an edit to the `name:` line of a skill
 installed with `as`), 3 when the registry rejects the push, 4 when the diff no longer applies to the
@@ -722,12 +738,16 @@ registry's `ref`: `souk update`, then redo the edit.
 ### doctor
 
 ```
-souk doctor [--fix]
+souk doctor [--fix | --adopt-orphans]
 ```
 
 Diagnoses the project - unmanaged files, a stale or uncommitted lock, a bad descriptor, a missing
 or misdirected marked block, a resource whose git state does not match its `commit:` - and repairs
 mechanically what `--fix` can. It exits 1 when it found errors, 0 when it found only warnings.
+
+An orphan is a resource under `.claude/` the descriptor does not name. `doctor --fix` on a terminal
+asks, for each one, whether to declare it unmanaged; `--adopt-orphans` declares them all without
+asking. Off a terminal, `--fix` reports orphans and leaves them as they are.
 
 A short-form entry (`- changelog`, a plugin's bare name, or a bundle without `source:`) names no
 registry, so every other command refuses it. `doctor` reports each one, and when the descriptor
@@ -781,6 +801,21 @@ bundles coexist with the surviving definition winning.
 ```
 souk version
 souk --version
+```
+
+### completion
+
+```
+souk completion <zsh|bash|fish>
+```
+
+Prints a completion script covering the commands, their subcommands and flags, and the names
+`souk.yaml` declares for `rm`, `update` and `info`. Load it from your shell's startup file:
+
+```sh
+eval "$(souk completion bash)"      # ~/.bashrc
+source <(souk completion zsh)       # ~/.zshrc, after compinit
+souk completion fish | source       # ~/.config/fish/config.fish
 ```
 
 ## File formats
