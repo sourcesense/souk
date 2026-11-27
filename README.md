@@ -418,6 +418,7 @@ Usage: souk [global flags] <command> [arguments]
 
 Commands:
   bundles     add, remove or list declared bundles
+  completion  print the shell completion script for zsh, bash or fish
   contribute  send the edits made to managed resources back to their registry
   doctor      report what is wrong with the project, and --fix what is mechanical
   init        create souk.yaml in the current project and apply the default preset
@@ -732,12 +733,16 @@ registry's `ref`: `souk update`, then redo the edit.
 ### doctor
 
 ```
-souk doctor [--fix]
+souk doctor [--fix | --adopt-orphans]
 ```
 
 Diagnoses the project - unmanaged files, a stale or uncommitted lock, a bad descriptor, a missing
 or misdirected marked block, a resource whose git state does not match its `commit:` - and repairs
 mechanically what `--fix` can. It exits 1 when it found errors, 0 when it found only warnings.
+
+An orphan is a resource under `.claude/` the descriptor does not name. `doctor --fix` on a terminal
+asks, for each one, whether to declare it unmanaged; `--adopt-orphans` declares them all without
+asking. Off a terminal, `--fix` reports orphans and leaves them as they are.
 
 A short-form entry (`- changelog`, a plugin's bare name, or a bundle without `source:`) names no
 registry, so every other command refuses it. `doctor` reports each one, and when the descriptor
@@ -791,6 +796,21 @@ bundles coexist with the surviving definition winning.
 ```
 souk version
 souk --version
+```
+
+### completion
+
+```
+souk completion <zsh|bash|fish>
+```
+
+Prints a completion script covering the commands, their subcommands and flags, and the names
+`souk.yaml` declares for `rm`, `update` and `info`. Load it from your shell's startup file:
+
+```sh
+eval "$(souk completion bash)"      # ~/.bashrc
+source <(souk completion zsh)       # ~/.zshrc, after compinit
+souk completion fish | source       # ~/.config/fish/config.fish
 ```
 
 ## File formats
