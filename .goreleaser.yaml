@@ -1,0 +1,58 @@
+# yaml-language-server: $schema=https://goreleaser.com/static/schema.json
+version: 2
+
+project_name: souk
+
+before:
+  hooks:
+    - go mod tidy -diff
+
+builds:
+  - main: ./cmd/souk
+    binary: souk
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X github.com/sourcesense/souk/v2/internal/cli.Version={{.Version}}
+    goos: [darwin, linux, windows]
+    goarch: [amd64, arm64]
+
+archives:
+  - formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+
+checksum:
+  name_template: checksums.txt
+
+release:
+  github:
+    owner: sourcesense
+    name: souk
+
+changelog:
+  use: github
+  sort: asc
+
+brews:
+  - name: souk
+    repository:
+      owner: sourcesense
+      name: homebrew-tap
+      git:
+        url: git@github.com:sourcesense/homebrew-tap.git
+        private_key: "{{ .Env.HOMEBREW_TAP_DEPLOY_KEY }}"
+    directory: Formula
+    homepage: https://github.com/sourcesense/souk
+    description: AI resource manager for Claude Code projects
+    license: Apache-2.0
+    commit_author:
+      name: souk release
+      email: souk-release@sourcesense.com
+    commit_msg_template: "souk {{ .Tag }}"
+    test: |
+      assert_match "souk #{version}", shell_output("#{bin}/souk --version")

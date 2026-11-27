@@ -1,0 +1,13 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/sourcesense/souk/main/souk.schema.json
+# The default preset: a bare `souk init` applies it. It declares public
+# registries and installs nothing.
+version: 1
+description: Public registries, no resource
+
+registries:
+  mattpocock: github.com/mattpocock/skills
+  diagram-design: github.com/cathrynlavery/diagram-design
+  pstack: github.com/michael-denyer/pstack-claude
+  humanizer: github.com/blader/humanizer
+  ponytail: github.com/dietrichgebert/ponytail
+  plannotator: github.com/backnotprop/plannotator

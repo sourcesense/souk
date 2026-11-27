@@ -1,0 +1,106 @@
+{
+  "template_version": 5,
+  "generator_version": 1,
+  "created_at": "2026-09-30T15:57:11.857Z",
+  "state_dir": ".scratch",
+  "binding": {
+    "slots": {
+      "tickets": {
+        "skills": [
+          {
+            "name": "setup-matt-pocock-skills",
+            "where": "project"
+          },
+          {
+            "name": "to-tickets",
+            "where": "project"
+          }
+        ],
+        "hook": "The tracker is already configured: its conventions are the files `setup-matt-pocock-skills` wrote under `docs/agents/`, read them and do not run that skill's process. Run `to-tickets` against the spec. Its step 4 (quiz the user) you answer yourself. When publishing, add a `Spec:` line under `Status:` in each ticket, and use the ticket number as `id`.",
+        "model": "sonnet",
+        "effort": "medium"
+      },
+      "implement": {
+        "skills": [
+          {
+            "name": "implement",
+            "where": "project"
+          },
+          {
+            "name": "code-review",
+            "where": "project"
+          },
+          {
+            "name": "tdd",
+            "where": "project"
+          }
+        ],
+        "hook": "Follow `implement` for the ticket: `tdd` at the seams the ticket names, typecheck and single test files as you go, the full suite at the end. Then run `code-review` on your own diff (`git diff <base_sha>..HEAD`), running its two axes yourself, one after the other, since you cannot launch sub-agents, and fix what it finds before the last commit.",
+        "model": "sonnet",
+        "effort": "medium"
+      },
+      "review": {
+        "skills": [
+          {
+            "name": "ponytail-review",
+            "where": "project"
+          }
+        ],
+        "hook": "Run `ponytail-review` over the wave's diff. It only lists findings: apply each `delete`, `stdlib`, `native`, `yagni` and `shrink` yourself, running the tests after each and reverting the one that turns them red, which goes in `rejected`. A `native` finding that would add or remove a dependency goes in `out_of_scope`. One commit at the end.",
+        "model": "sonnet",
+        "effort": "medium"
+      }
+    },
+    "params": {
+      "name": "spec-to-prod",
+      "max_rounds": 10,
+      "oracle_rounds": 3,
+      "parallel": 4
+    }
+  },
+  "skills": [
+    {
+      "name": "code-review",
+      "where": "project",
+      "digest": "2339bc537e2450d6328aa3ca9604167fd22f43618ca2ca89163aca3f6ad5ec5e"
+    },
+    {
+      "name": "create-verification-skill",
+      "where": "project",
+      "digest": "d6243cf1cc03588df1b0d4c50bdc2c662b69c3f25cb2ad71f6dde8f7c200aad0"
+    },
+    {
+      "name": "implement",
+      "where": "project",
+      "digest": "ea167c22cff868eb85a8b3ab5687d4a49e29342f7d403c033b0ecef2ce9cfac2"
+    },
+    {
+      "name": "maintain-verification-skill",
+      "where": "project",
+      "digest": "2faf372b4d183919dd079e7df3e2ea5f9f3682bbf76450b23b4bab13269d305c"
+    },
+    {
+      "name": "ponytail-review",
+      "where": "project",
+      "digest": "ae02023014afb6558370beaed4bf6ba958380dc65e4c0a3e66dd24b59484b08d"
+    },
+    {
+      "name": "setup-matt-pocock-skills",
+      "where": "project",
+      "digest": "87be115c3c20d74598ede8acccb857f8606b3645f9c3eeef19e454cd550cb5f4"
+    },
+    {
+      "name": "tdd",
+      "where": "project",
+      "digest": "6a00e44ec8451cf2587e6d6df76061cf8f5d15d0460174010b11fb799989a396"
+    },
+    {
+      "name": "to-tickets",
+      "where": "project",
+      "digest": "a4b39bb8659002bb91072dd3b2b132eb209b26a09b6adcd488e129b4e9b17942"
+    }
+  ],
+  "tracker_doc": "docs/agents/issue-tracker.md",
+  "output_hash": "c8b7bdb092b14152294ab0bdc36672b8ea07bdb33631953c1c5261628a41a9f3",
+  "digest_cmd": "find . -type f | LC_ALL=C sort | while IFS= read -r f; do shasum -a 256 \"$f\"; done | shasum -a 256 | cut -d' ' -f1"
+}

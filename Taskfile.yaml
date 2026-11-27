@@ -1,0 +1,99 @@
+version: "3"
+
+vars:
+  BINARY: souk
+  PKG: ./cmd/souk
+  BIN_DIR: bin
+  BIN: "{{.BIN_DIR}}/{{.BINARY}}"
+  # Where the Go sources live. gofmt walks directories, so it must not be told
+  # `.`: on CI the workspace also holds the Go module cache.
+  GO_DIRS: cmd internal
+  DIST_DIR: dist
+
+tasks:
+  default:
+    desc: List available tasks
+    cmds:
+      - task --list
+    silent: true
+
+  build:
+    desc: Compile the souk binary into ./bin
+    cmds:
+      - mkdir -p {{.BIN_DIR}}
+      - go build -o {{.BIN}} {{.PKG}}
+    sources:
+      - "**/*.go"
+      - go.mod
+      - go.sum
+    generates:
+      - "{{.BIN}}"
+
+  install:
+    desc: Install the souk binary into $GOBIN (or $GOPATH/bin)
+    cmds:
+      - go install {{.PKG}}
+
+  run:
+    desc: "Run souk without building (pass args after --, e.g. task run -- status)"
+    cmds:
+      - go run {{.PKG}} {{.CLI_ARGS}}
+
+  test:
+    desc: Run the full test suite
+    cmds:
+      - go test ./...
+
+  test:race:
+    desc: Run the test suite with the race detector
+    cmds:
+      - go test -race ./...
+
+  cover:
+    desc: Run tests and open an HTML coverage report
+    cmds:
+      - go test -coverprofile=coverage.out ./...
+      - go tool cover -html=coverage.out
+
+  fmt:
+    desc: Format all Go source
+    cmds:
+      - gofmt -w {{.GO_DIRS}}
+
+  fmt:check:
+    desc: Fail if any Go source is not gofmt-clean
+    cmds:
+      - test -z "$(gofmt -l {{.GO_DIRS}})" || (gofmt -l {{.GO_DIRS}} && exit 1)
+
+  vet:
+    desc: Run go vet
+    cmds:
+      - go vet ./...
+
+  tidy:
+    desc: Tidy go.mod / go.sum
+    cmds:
+      - go mod tidy
+
+  tidy:check:
+    desc: Fail if go.mod / go.sum are not tidy
+    cmds:
+      - go mod tidy -diff
+
+  check:
+    desc: Run fmt check, tidy check, vet, and tests (CI gate)
+    cmds:
+      - task: fmt:check
+      - task: tidy:check
+      - task: vet
+      - task: test
+
+  snapshot:
+    desc: Build every release archive into ./dist with GoReleaser, without publishing
+    cmds:
+      - go run github.com/goreleaser/goreleaser/v2@v2 release --snapshot --clean
+
+  clean:
+    desc: Remove build artifacts and coverage output
+    cmds:
+      - rm -rf {{.BIN_DIR}} {{.DIST_DIR}} coverage.out

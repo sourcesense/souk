@@ -1,0 +1,256 @@
+{
+  "$id": "https://raw.githubusercontent.com/sourcesense/souk/main/souk.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "bundles": {
+      "items": {
+        "additionalProperties": false,
+        "description": "a bundle: one taskfile, the scripts it calls and the resources it seeds",
+        "properties": {
+          "as": {
+            "description": "rename: the installed name, used by the include, both zones and the three variables; `name` stays the registry-side identity",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+            "type": "string"
+          },
+          "excludes": {
+            "description": "task names to drop from the bundle; written into the generated aggregator",
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "include": {
+            "description": "one literal registry-root-relative path; defaults to bundles/<name>",
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 1,
+            "type": "array"
+          },
+          "name": {
+            "description": "the bundle's name in the registry",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+            "type": "string"
+          },
+          "ref": {
+            "description": "git branch, tag or sha; not allowed on a path source",
+            "type": "string"
+          },
+          "source": {
+            "description": "registry alias, git URL or relative path; defaults to the `default` alias",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "commit": {
+      "default": true,
+      "description": "false keeps every managed resource out of git: sync lists their paths in a managed block in .gitignore",
+      "type": "boolean"
+    },
+    "plugins": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "commit": {
+            "description": "overrides the top-level commit for the resources this entry selects",
+            "type": "boolean"
+          },
+          "exclude": {
+            "description": "registry-root-relative paths of plugin directories, globs allowed",
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "include": {
+            "description": "registry-root-relative paths of plugin directories, `.` for a plugin at the root, globs allowed",
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "ref": {
+            "description": "git branch, tag or sha; not allowed on a path source",
+            "type": "string"
+          },
+          "source": {
+            "description": "registry alias, git URL or relative path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "include"
+        ],
+        "type": "object",
+        "description": "a long-form entry: the registry it comes from and the plugin directories it selects; each plugin is installed under skills_dir by its plugin.json name"
+      },
+      "type": "array"
+    },
+    "registries": {
+      "additionalProperties": {
+        "description": "the source, or a mapping that adds the ref every entry naming the alias tracks",
+        "oneOf": [
+          {
+            "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "ref": {
+                "description": "the channel: branch, tag or sha every entry naming this alias tracks unless it pins its own; a path registry has none",
+                "type": "string"
+              },
+              "source": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "source"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "description": "alias to source; every entry names one of these aliases, a git URL or a relative path",
+      "type": "object"
+    },
+    "resources_dir": {
+      "default": "resources",
+      "description": "where a bundle seeds its resources, relative to the project root; absolute or escaping paths are rejected",
+      "type": "string"
+    },
+    "rules": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "as": {
+            "description": "rename; only on an entry whose include selects exactly one path",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+            "type": "string"
+          },
+          "commit": {
+            "description": "overrides the top-level commit for the resources this entry selects",
+            "type": "boolean"
+          },
+          "exclude": {
+            "description": "registry-root-relative paths, globs allowed; a bare resource name is not a path",
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "include": {
+            "description": "registry-root-relative paths, globs allowed; a bare resource name is not a path",
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "ref": {
+            "description": "git branch, tag or sha; not allowed on a path source",
+            "type": "string"
+          },
+          "source": {
+            "description": "registry alias, git URL or relative path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "include"
+        ],
+        "type": "object",
+        "description": "a long-form entry: the registry it comes from and the registry-root-relative paths it selects"
+      },
+      "type": "array"
+    },
+    "rules_dir": {
+      "default": ".claude/rules",
+      "description": "path relative to the project root; absolute or escaping paths are rejected",
+      "type": "string"
+    },
+    "skills": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "as": {
+            "description": "rename; only on an entry whose include selects exactly one path",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+            "type": "string"
+          },
+          "commit": {
+            "description": "overrides the top-level commit for the resources this entry selects",
+            "type": "boolean"
+          },
+          "exclude": {
+            "description": "registry-root-relative paths, globs allowed; a bare resource name is not a path",
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "include": {
+            "description": "registry-root-relative paths, globs allowed; a bare resource name is not a path",
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "ref": {
+            "description": "git branch, tag or sha; not allowed on a path source",
+            "type": "string"
+          },
+          "source": {
+            "description": "registry alias, git URL or relative path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "include"
+        ],
+        "type": "object",
+        "description": "a long-form entry: the registry it comes from and the registry-root-relative paths it selects"
+      },
+      "type": "array"
+    },
+    "unmanaged": {
+      "description": "resources the project writes and keeps for itself: souk never installs them, `sync --prune` spares them and `doctor` does not call them orphans",
+      "items": {
+        "pattern": "^(skills|plugins|rules)/[A-Za-z0-9][A-Za-z0-9._-]*$",
+        "type": "string"
+      },
+      "type": "array",
+      "uniqueItems": true
+    },
+    "skills_dir": {
+      "default": ".claude/skills",
+      "description": "path relative to the project root; absolute or escaping paths are rejected",
+      "type": "string"
+    },
+    "version": {
+      "const": 1
+    }
+  },
+  "required": [
+    "version"
+  ],
+  "title": "souk descriptor",
+  "type": "object"
+}
