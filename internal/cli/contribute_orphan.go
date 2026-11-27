@@ -17,14 +17,7 @@ import (
 
 // orphanNamed is the orphan the project holds under name, if any.
 func orphanNamed(d *Descriptor, lock *Lock, resources []Resource, name string) (Resource, bool) {
-	known := map[string]bool{}
-	if lock != nil {
-		known = lockDests(d.Root, lock)
-	}
-	for _, res := range resources {
-		known[d.dest(res)] = true
-	}
-	for _, o := range orphans(d, known) {
+	for _, o := range projectOrphans(d, lock, resources) {
 		if strings.EqualFold(o.name, name) {
 			return Resource{Name: o.name, Type: o.typ}, true
 		}
@@ -104,10 +97,8 @@ func (s *syncer) orphanContribution(res Resource, alias, project, title string) 
 	if err != nil {
 		return contribution{}, nil, err
 	}
-	kind := res.Type + "s"
-	remote := remoteURL(src.Fetch)
-	branch := "souk/" + kind + "/" + res.Name
-	if err := branchFree(clone, branch, remote); err != nil {
+	kind, remote, branch, err := contributionBranch(clone, res)
+	if err != nil {
 		return contribution{}, rm, err
 	}
 	if _, err := os.Lstat(filepath.Join(clone, filepath.FromSlash(res.Path))); err == nil {
@@ -134,13 +125,9 @@ func (s *syncer) orphanContribution(res Resource, alias, project, title string) 
 	if title == "" {
 		title = fmt.Sprintf("%s/%s: new from %s", kind, res.Name, project)
 	}
-	tail := "files:\n"
-	for _, f := range files {
-		tail += "- " + f + "\n"
-	}
-	c := contribution{res: res, clone: clone, branch: branch, stat: stat, url: remote, pr: pullRequestURL(remote, branch),
-		patch: patch, title: title, tail: tail, orphan: true,
-		note: fmt.Sprintf("new at %s of registry %s; it stays an orphan until the merged change is added", res.Path, alias)}
+	c := newContribution(res, clone, branch, remote, patch, stat, title, "", files)
+	c.orphan = true
+	c.note = fmt.Sprintf("new at %s of registry %s; it stays an orphan until the merged change is added", res.Path, alias)
 	if err := s.commitBranch(&c); err != nil {
 		return contribution{}, rm, err
 	}

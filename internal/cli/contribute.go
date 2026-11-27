@@ -358,12 +358,7 @@ func notContributable(d *Descriptor, res Resource) string {
 // digest-drifted, judged by the same comparison. Names are resolved across
 // skills, rules and bundles; an unknown, ambiguous or ineligible name is exit 2.
 func selectContributions(d *Descriptor, lock *Lock, names []string) (todo, orphaned []Resource, skipped []skip, clean []Resource, err error) {
-	var resources []Resource
-	if lock == nil {
-		resources, err = d.Resources()
-	} else {
-		resources, err = d.ResourcesFromLock(lock)
-	}
+	resources, err := d.ResourcesOf(lock)
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
@@ -475,10 +470,8 @@ func (s *syncer) contribution(res Resource, project, title, scratch string) (con
 		}
 		res.Name = upstream
 	}
-	kind := res.Type + "s"
-	remote := remoteURL(res.Source.Fetch)
-	branch := "souk/" + kind + "/" + res.Name
-	if err := branchFree(clone, branch, remote); err != nil {
+	kind, remote, branch, err := contributionBranch(clone, res)
+	if err != nil {
 		return contribution{}, rm, err
 	}
 	patch, _, _, err := diffTrees(scratch, res.Path, pristine, current)
@@ -517,12 +510,7 @@ func (s *syncer) contribution(res Resource, project, title, scratch string) (con
 	if title == "" {
 		title = fmt.Sprintf("%s/%s: changes from %s", kind, res.Name, project)
 	}
-	tail := fmt.Sprintf("resolved: %s\n\nfiles:\n", entry.Resolved)
-	for _, f := range files {
-		tail += "- " + f + "\n"
-	}
-	c := contribution{res: res, clone: clone, branch: branch, stat: stat, url: remote, pr: pullRequestURL(remote, branch),
-		patch: patch, title: title, tail: tail}
+	c := newContribution(res, clone, branch, remote, patch, stat, title, fmt.Sprintf("resolved: %s\n\n", entry.Resolved), files)
 	if head, err := git(clone, "rev-parse", "HEAD"); err == nil && entry.Resolved != "" && head != entry.Resolved {
 		c.moved = fmt.Sprintf("%s of %s is at %s, the lock at %s: the edit is applied on top of it; `souk update` brings the project level",
 			ref, where, abbrev(head), abbrev(entry.Resolved))
@@ -536,6 +524,27 @@ func (s *syncer) contribution(res Resource, project, title, scratch string) (con
 		return contribution{}, rm, err
 	}
 	return c, rm, nil
+}
+
+// contributionBranch is the branch a resource is contributed on, with its kind
+// (skills, rules...) and the registry's remote; a branch the registry already
+// has is refused.
+func contributionBranch(clone string, res Resource) (kind, remote, branch string, err error) {
+	kind = res.Type + "s"
+	remote = remoteURL(res.Source.Fetch)
+	branch = "souk/" + kind + "/" + res.Name
+	return kind, remote, branch, branchFree(clone, branch, remote)
+}
+
+// newContribution is the contribution of what is staged in the clone: its
+// commit's tail is head, then the files it touches.
+func newContribution(res Resource, clone, branch, remote, patch, stat, title, head string, files []string) contribution {
+	tail := head + "files:\n"
+	for _, f := range files {
+		tail += "- " + f + "\n"
+	}
+	return contribution{res: res, clone: clone, branch: branch, stat: stat, url: remote, pr: pullRequestURL(remote, branch),
+		patch: patch, title: title, tail: tail}
 }
 
 // branchFree refuses a branch that exists on the registry: it is a

@@ -158,12 +158,7 @@ func declaredNames(g Globals, typ string) []string {
 	if err != nil {
 		return nil
 	}
-	var res []Resource
-	if lock == nil {
-		res, err = d.Resources()
-	} else {
-		res, err = d.ResourcesFromLock(lock)
-	}
+	res, err := d.ResourcesOf(lock)
 	if err != nil {
 		return nil
 	}

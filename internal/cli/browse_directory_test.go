@@ -89,3 +89,16 @@ func TestTheAliasEditRefusesACollisionAndEscAsksNothing(t *testing.T) {
 		t.Fatalf("i twice did not take it back: %v", b.actions)
 	}
 }
+
+// A directory entry whose source is a declared registry's, spelled
+// differently, is marked declared.
+func TestADirectoryEntryMatchesADeclaredRegistryCanonically(t *testing.T) {
+	dir := localProject(t, "version: 1\nregistries:\n  default: ./local-registry\n  acme: ./acme-registry\n", map[string]string{
+		"local-registry/skills/beta/SKILL.md": "---\nname: beta\ndescription: b\n---\nb\n",
+		"local-registry/directory.yaml":       "- alias: corp\n  source: ./acme-registry/\n  description: acme\n",
+		"acme-registry/skills/gamma/SKILL.md": "---\nname: gamma\ndescription: g\n---\ng\n",
+	})
+	if view := browserOf(t, dir, "registries").View(); !strings.Contains(view, "declared as acme") {
+		t.Fatalf("./acme-registry/ is not acme:\n%s", view)
+	}
+}

@@ -590,6 +590,13 @@ func pickEverywhere(g Globals, d *Descriptor, typ string, r *Reporter) ([]Entry,
 	}
 	picked := tree.picked()
 	var out []Entry
+	if typ == TypeBundle {
+		// a bundle is declared by name, one entry each
+		for _, n := range picked {
+			out = append(out, Entry{Type: typ, Name: n.label, Source: n.source})
+		}
+		return out, nil
+	}
 	for _, root := range roots {
 		var paths []string
 		for _, n := range picked {
