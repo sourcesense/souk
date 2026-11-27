@@ -14,7 +14,7 @@ report carries the `souk --version` output, the command run, and what it printed
    request.
 5. Update the docs under `docs/` and `README.md` when a command or a file format changes.
 
-The domain vocabulary is in `CONTEXT.md`; design decisions are recorded in `docs/adr/`.
+The domain vocabulary is in `GLOSSARY.md`; design decisions are recorded in `docs/adr/`.
 
 ## Licence
 

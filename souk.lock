@@ -1,5 +1,5 @@
 version: 1
-generated_by: souk dev
+generated_by: souk 2.0.0
 skills_dir: .claude/skills
 rules_dir: .claude/rules
 sources:
