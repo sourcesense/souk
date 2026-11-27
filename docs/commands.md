@@ -104,14 +104,14 @@ In souk.yaml
   changelog  main@1a2b3c4  ok
 
 Offered by the registries
-› ▾ acme
-    pr-review
+  ▾ acme
+›   pr-review  will install
   ▾ default
     changelog  installed
     release-notes
 the description of the row under the cursor
 
-tab/shift+tab switch  ↑/↓ move  ←/→ fold  / filter  q quit
+tab/shift+tab switch  ↑/↓ move  ←/→ fold  / filter  i install  d remove  q quit and do it  esc cancel
 ```
 
 | Tab | In souk.yaml | Offered by the registries |
@@ -121,8 +121,28 @@ tab/shift+tab switch  ↑/↓ move  ←/→ fold  / filter  q quit
 | registries | the aliases, with source and ref | - |
 
 The registries are read once, behind a spinner, when the browser opens; one that cannot be read is
-a warning printed after it closes. The browser only reads: `q`, `esc` and `ctrl+c` quit, and the
-project is left exactly as it was.
+a warning printed after it closes.
+
+| Key | Action | The command it runs |
+|---|---|---|
+| `i` on an offered skill, plugin or rule | install it | `souk <type>s add --source <alias> --include <path>` |
+| `i` on an offered bundle | install it | `souk bundles add <name> --source <alias>` |
+| `i` on an offered preset | apply it | `souk presets apply <name>` |
+| `d` on a declared skill, plugin, rule or bundle | remove it | `souk <type>s rm <name>` |
+
+`↑` from the top of the offers moves to what souk.yaml declares, `↓` from its bottom moves back. An
+action is marked on its row (`will install`, `will apply`, `will remove`) and pressing its key again
+takes it back. Nothing is written while the browser is open: `q` quits and then prints each command
+and runs it, in the order asked, exactly as typed on the command line, its sync included; the first
+that fails stops the rest. `esc` and `ctrl+c` quit doing nothing, and the project is left exactly
+as it was.
+
+```console
+$ souk          # i on pr-review, then q
+souk skills add --source acme --include skills/pr-review
+added skill acme skills/pr-review to souk.yaml
+...
+```
 
 `souk <type> add` with nothing named opens the browser on that type's tab (see
 [`souk skills …`](#souk-skills----souk-rules-) and [`souk bundles …`](#souk-bundles-)).
@@ -800,7 +820,7 @@ Four subcommands, in symmetry with `skills` and `rules`. There is no `info` and 
 |---|---|
 | `ls` | The bundles this project declares, with their source and description. |
 | `ls -a` (`--all`) | What the configured registries publish. |
-| `add <name>...` | Add to the descriptor, then sync. With no name, on a terminal, it opens [the browser](#souk-the-browser) on the bundles tab, which only reads. |
+| `add <name>...` | Add to the descriptor, then sync. With no name, on a terminal, it opens [the browser](#souk-the-browser) on the bundles tab, where `i` installs. |
 | `rm <name>...` | Remove from the descriptor, then sync. |
 | `update [<name>...]` | Same as `souk update`, restricted to bundles. |
 

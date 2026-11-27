@@ -28,28 +28,41 @@ var browseTabs = []struct{ name, typ string }{
 type browseItem struct {
 	name   string
 	detail []string
+	mark   string // the action asked on it, done when the browser closes
 }
 
 // browseTab is one tab of the browser: what the project has of its type, and
 // what the configured registries offer of it, as the picker's tree. The
 // registries tab has no offers.
 type browseTab struct {
-	name     string
-	typ      string
-	project  []browseItem
-	offers   *picker
-	pickable bool // space and enter select on this tab: the tab `add` opened on
+	name      string
+	typ       string
+	project   []browseItem
+	offers    *picker
+	pickable  bool // space and enter select on this tab: the tab `add` opened on
+	cursor    int  // the project's row under the cursor, when onProject
+	onProject bool
+}
+
+// browseAction is one thing the browser was asked to do: the command that does
+// it, run when the browser closes. key is the row it was asked on, so asking
+// again takes it back.
+type browseAction struct {
+	key  string
+	argv []string
 }
 
 // browser is the TUI `souk` opens on a terminal: one tab per resource type and
 // one for the registries. It reads, and never writes: on its own every tab is
 // read-only, and `add` opens it with its own tab pickable.
 type browser struct {
-	tabs   []*browseTab
-	active int
-	height int
-	width  int
-	quit   bool
+	tabs    []*browseTab
+	active  int
+	height  int
+	width   int
+	quit    bool
+	acting  bool // i and d ask for actions: the browser `souk` opens, not `add`'s
+	actions []browseAction
 }
 
 // newBrowser opens on the tab named, the first one when no tab has that name.
@@ -94,6 +107,7 @@ func (b *browser) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// end the picker
 			if k := msg.String(); k == "esc" || k == "ctrl+c" {
 				b.quit = true
+				b.actions = nil
 			}
 			return b, b.offer(msg)
 		}
@@ -102,6 +116,9 @@ func (b *browser) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			b.quit = true
 			if t.offers != nil {
 				t.offers.selected = map[string]bool{}
+			}
+			if msg.String() != "q" {
+				b.actions = nil // a cancel: nothing is done
 			}
 			return b, tea.Quit
 		case "tab":
@@ -115,12 +132,106 @@ func (b *browser) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return b, nil
 			}
 		}
+		if b.acting && b.move(t, msg.String()) {
+			return b, nil
+		}
 		if t.offers == nil {
 			return b, nil
 		}
 		return b, b.offer(msg)
 	}
 	return b, nil
+}
+
+// move handles the keys of the actions and the moves between what the project
+// has and what the registries offer: up from the top of the offers goes to the
+// project, down from its bottom comes back. It reports whether it took the key.
+func (b *browser) move(t *browseTab, key string) bool {
+	switch key {
+	case "i":
+		if !t.onProject {
+			b.install(t)
+		}
+		return true
+	case "d":
+		if t.onProject {
+			b.remove(t)
+		}
+		return true
+	}
+	if !t.onProject {
+		if (key == "up" || key == "k") && len(t.project) > 0 && (t.offers == nil || t.offers.cursor == 0) {
+			t.onProject, t.cursor = true, len(t.project)-1
+			return true
+		}
+		return false
+	}
+	switch key {
+	case "up", "k":
+		t.cursor = max(t.cursor-1, 0)
+	case "down", "j":
+		if t.cursor < len(t.project)-1 {
+			t.cursor++
+		} else if t.offers != nil {
+			t.onProject, t.offers.cursor = false, 0
+		}
+	case "/":
+		t.onProject = false
+		return false
+	}
+	return true
+}
+
+// install asks for the offered resource under the cursor: what `add` writes
+// for it, or `presets apply` on the presets tab. Asked again, it is taken back.
+func (b *browser) install(t *browseTab) {
+	if t.offers == nil {
+		return
+	}
+	rows := t.offers.rows()
+	if len(rows) == 0 {
+		return
+	}
+	n := rows[min(t.offers.cursor, len(rows)-1)].node
+	if !n.leaf() || n.installed {
+		return
+	}
+	argv := []string{t.name, "add", "--source", n.source, "--include", n.path}
+	mark := "will install"
+	switch t.typ {
+	case TypeBundle:
+		argv = []string{t.name, "add", n.label, "--source", n.source}
+	case TypePreset:
+		argv, mark = []string{t.name, "apply", n.label}, "will apply"
+	}
+	n.mark = ""
+	if b.ask(browseAction{"+" + t.name + "\x00" + n.key(), argv}) {
+		n.mark = mark
+	}
+}
+
+// remove asks for the project's resource under the cursor to be removed, as
+// `rm` does. Asked again, it is taken back.
+func (b *browser) remove(t *browseTab) {
+	if t.typ == "" || t.typ == TypePreset || len(t.project) == 0 {
+		return
+	}
+	it := &t.project[t.cursor]
+	it.mark = ""
+	if b.ask(browseAction{"-" + t.name + "\x00" + it.name, []string{t.name, "rm", it.name}}) {
+		it.mark = "will remove"
+	}
+}
+
+// ask adds the action, or takes it back when it was already asked; it reports
+// whether the action is now asked.
+func (b *browser) ask(a browseAction) bool {
+	if i := slices.IndexFunc(b.actions, func(x browseAction) bool { return x.key == a.key }); i >= 0 {
+		b.actions = slices.Delete(b.actions, i, i+1)
+		return false
+	}
+	b.actions = append(b.actions, a)
+	return true
 }
 
 // offer hands a key to the active tab's tree; a key that ends the tree ends
@@ -155,8 +266,15 @@ func (b *browser) View() string {
 		s.WriteString(pickDim.Render("  no "+t.name+" declared") + "\n")
 		used++
 	}
-	for _, line := range columns(t.project) {
-		s.WriteString("  " + line + "\n")
+	for i, line := range columns(t.project) {
+		cursor := "  "
+		if t.onProject && i == t.cursor {
+			cursor = pickCursor.Render("›") + " "
+		}
+		if m := t.project[i].mark; m != "" {
+			line += pickDim.Render("  " + m)
+		}
+		s.WriteString(cursor + line + "\n")
 		used++
 	}
 	if t.offers != nil {
@@ -166,12 +284,18 @@ func (b *browser) View() string {
 			s.WriteString(pickDim.Render("  the configured registries offer no "+t.name) + "\n")
 		} else {
 			t.offers.readOnly = !t.pickable
+			t.offers.blurred = t.onProject
 			s.WriteString(t.offers.body(max(b.height-used-4, 3)))
 		}
 	}
 	help := "tab/shift+tab switch  ↑/↓ move  ←/→ fold  / filter  q quit"
-	if t.pickable {
+	switch {
+	case t.pickable:
 		help = "tab/shift+tab switch  space pick  ←/→ fold  / filter  ctrl+a all  enter confirm  esc cancel"
+	case b.acting && t.typ == TypePreset:
+		help = "tab/shift+tab switch  ↑/↓ move  ←/→ fold  / filter  i apply  q quit and do it  esc cancel"
+	case b.acting && t.typ != "":
+		help = "tab/shift+tab switch  ↑/↓ move  ←/→ fold  / filter  i install  d remove  q quit and do it  esc cancel"
 	}
 	s.WriteString("\n" + pickDim.Render(help))
 	return s.String()
@@ -245,7 +369,7 @@ func loadBrowser(g Globals, d *Descriptor, r *Reporter) ([]*browseTab, error) {
 		case "":
 			for _, alias := range slices.Sorted(maps.Keys(d.Registries)) {
 				reg := d.Registries[alias]
-				t.project = append(t.project, browseItem{alias, []string{reg.Source, reg.Ref}})
+				t.project = append(t.project, browseItem{name: alias, detail: []string{reg.Source, reg.Ref}})
 			}
 		case TypePreset:
 			for _, p := range presets {
@@ -254,7 +378,7 @@ func loadBrowser(g Globals, d *Descriptor, r *Reporter) ([]*browseTab, error) {
 		default:
 			for _, row := range rows {
 				if row.Type == bt.typ {
-					t.project = append(t.project, browseItem{row.Resource, []string{row.Origin, row.State}})
+					t.project = append(t.project, browseItem{name: row.Resource, detail: []string{row.Origin, row.State}})
 				}
 			}
 		}
@@ -353,14 +477,41 @@ func (b *browser) show(r *Reporter) error {
 	return err
 }
 
-// browseType is `add` with nothing named on a type no tab picks for yet: the
-// browser on that type's tab, read-only.
+// browseType is `add` with nothing named on a type no tab picks for yet, and
+// `souk` itself: the browser on that type's tab, where i and d ask for actions.
+// Once it is quit with q, each action is printed and run as the command it is.
 func browseType(g Globals, d *Descriptor, typ string, r *Reporter) error {
 	b, err := readBrowser(g, d, r, typ)
 	if err != nil {
 		return err
 	}
-	return b.show(r)
+	b.acting = true
+	if err := b.show(r); err != nil {
+		return err
+	}
+	for _, a := range b.actions {
+		r.Printf("souk %s", strings.Join(a.argv, " "))
+		if err := browseCommand(a.argv[0])(g, a.argv[1:], r); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// browseCommand is what `souk <tab>` runs: the command a tab's actions are.
+func browseCommand(tab string) func(Globals, []string, *Reporter) error {
+	switch tab {
+	case "bundles":
+		return runBundles
+	case "presets":
+		return runPresets
+	}
+	for _, t := range browseTabs {
+		if t.name == tab {
+			return typeCommand(t.typ, t.name)
+		}
+	}
+	return nil
 }
 
 // runBrowse is `souk` with no command on a terminal, inside a project.
