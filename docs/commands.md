@@ -118,7 +118,7 @@ tab/shift+tab switch  ↑/↓ move  ←/→ fold  / filter  i install  d remove 
 |---|---|---|
 | skills, plugins, rules, bundles | the declared resources, with origin and state as in `status` | what every configured registry publishes of the type, as `ls -a` lists it, the declared ones marked `installed` |
 | presets | the presets souk.yaml records a `# from preset` comment for | the presets every configured registry publishes |
-| registries | the aliases, with source and ref | - |
+| registries | the aliases, with source and ref | the entries of every configured registry's [`directory.yaml`](file-formats.md#directoryyaml), each with its source, the registry proposing it and its description; one whose source is already declared is marked `declared as <alias>`, a malformed directory is reported in their place |
 
 The registries are read once, behind a spinner, when the browser opens; one that cannot be read is
 a warning printed after it closes.
@@ -129,10 +129,14 @@ a warning printed after it closes.
 | `i` on an offered bundle | install it | `souk bundles add <name> --source <alias>` |
 | `i` on an offered preset | apply it | `souk presets apply <name>` |
 | `d` on a declared skill, plugin, rule or bundle | remove it | `souk <type>s rm <name>` |
+| `i` on a directory entry | declare the registry under the alias it proposes | `souk registry add <alias> <source>` |
 
 `↑` from the top of the offers moves to what souk.yaml declares, `↓` from its bottom moves back. An
-action is marked on its row (`will install`, `will apply`, `will remove`) and pressing its key again
-takes it back. Nothing is written while the browser is open: `q` quits and then prints each command
+action is marked on its row (`will install`, `will apply`, `will remove`, `will add`) and pressing its key again
+takes it back. When souk.yaml already declares the alias a directory entry proposes, or another
+action already asks for it, `i` opens the alias for editing: `enter` asks for the registry under the
+edited alias (marked `will add as <alias>`) and refuses one still taken, `esc` leaves it asking
+nothing. Nothing is written while the browser is open: `q` quits and then prints each command
 and runs it, in the order asked, exactly as typed on the command line, its sync included; the first
 that fails stops the rest. `esc` and `ctrl+c` quit doing nothing, and the project is left exactly
 as it was.

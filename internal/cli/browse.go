@@ -1,7 +1,11 @@
 package cli
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -10,6 +14,7 @@ import (
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"gopkg.in/yaml.v3"
 )
 
 // browseTabs are the browser's tabs, in the order they are drawn: one per
@@ -42,6 +47,19 @@ type browseTab struct {
 	pickable  bool // space and enter select on this tab: the tab `add` opened on
 	cursor    int  // the project's row under the cursor, when onProject
 	onProject bool
+	// The registries tab offers its registries' directories instead: their
+	// entries, the row under the cursor, and the directories that are malformed.
+	directory []*dirItem
+	dirCursor int
+	problems  []string
+}
+
+// dirItem is one entry of a registry's directory, as the registries tab shows it.
+type dirItem struct {
+	directoryEntry
+	from     string // the alias of the registry whose directory proposes it
+	declared string // the alias the project already declares its source under
+	mark     string
 }
 
 // browseAction is one thing the browser was asked to do: the command that does
@@ -63,6 +81,11 @@ type browser struct {
 	quit    bool
 	acting  bool // i and d ask for actions: the browser `souk` opens, not `add`'s
 	actions []browseAction
+	// editing is the directory entry whose alias is being edited, because the
+	// one it proposes is taken; alias is the text typed so far.
+	editing  *dirItem
+	alias    string
+	aliasErr string
 }
 
 // newBrowser opens on the tab named, the first one when no tab has that name.
@@ -100,6 +123,10 @@ func (b *browser) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				cmds = append(cmds, cmd)
 			}
 			return b, tea.Batch(cmds...)
+		}
+		if b.editing != nil {
+			b.editAlias(msg)
+			return b, nil
 		}
 		t := b.tab()
 		if t.offers != nil && t.offers.filtering {
@@ -149,13 +176,28 @@ func (b *browser) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (b *browser) move(t *browseTab, key string) bool {
 	switch key {
 	case "i":
-		if !t.onProject {
+		if !t.onProject && t.typ == "" {
+			b.addRegistry(t)
+		} else if !t.onProject {
 			b.install(t)
 		}
 		return true
 	case "d":
 		if t.onProject {
 			b.remove(t)
+		}
+		return true
+	}
+	if !t.onProject && t.typ == "" {
+		switch key {
+		case "up", "k":
+			if t.dirCursor > 0 {
+				t.dirCursor--
+			} else if len(t.project) > 0 {
+				t.onProject, t.cursor = true, len(t.project)-1
+			}
+		case "down", "j":
+			t.dirCursor = min(t.dirCursor+1, max(len(t.directory)-1, 0))
 		}
 		return true
 	}
@@ -174,6 +216,8 @@ func (b *browser) move(t *browseTab, key string) bool {
 			t.cursor++
 		} else if t.offers != nil {
 			t.onProject, t.offers.cursor = false, 0
+		} else if len(t.directory) > 0 {
+			t.onProject, t.dirCursor = false, 0
 		}
 	case "/":
 		t.onProject = false
@@ -207,6 +251,76 @@ func (b *browser) install(t *browseTab) {
 	n.mark = ""
 	if b.ask(browseAction{"+" + t.name + "\x00" + n.key(), argv}) {
 		n.mark = mark
+	}
+}
+
+// addRegistry asks for the directory entry under the cursor to be declared, as
+// `registry add` does, under the alias it proposes. When the project already
+// declares that alias, or an action already asks for it, the alias is edited
+// first. Asked again, it is taken back.
+func (b *browser) addRegistry(t *browseTab) {
+	if len(t.directory) == 0 {
+		return
+	}
+	it := t.directory[t.dirCursor]
+	if it.declared != "" {
+		return
+	}
+	key := "+registry\x00" + it.from + "\x00" + it.Alias
+	if i := slices.IndexFunc(b.actions, func(x browseAction) bool { return x.key == key }); i >= 0 {
+		b.actions = slices.Delete(b.actions, i, i+1)
+		it.mark = ""
+		return
+	}
+	if b.aliasTaken(it.Alias) {
+		b.editing, b.alias, b.aliasErr = it, it.Alias, ""
+		return
+	}
+	b.askRegistry(it, it.Alias)
+}
+
+// askRegistry asks for a directory entry to be declared under an alias.
+func (b *browser) askRegistry(it *dirItem, alias string) {
+	b.ask(browseAction{"+registry\x00" + it.from + "\x00" + it.Alias, []string{"registry", "add", alias, it.Source}})
+	it.mark = "will add"
+	if alias != it.Alias {
+		it.mark = "will add as " + alias
+	}
+}
+
+// aliasTaken reports whether the project declares an alias, or an action
+// already asks to.
+func (b *browser) aliasTaken(alias string) bool {
+	for _, t := range b.tabs {
+		if t.typ == "" && slices.ContainsFunc(t.project, func(it browseItem) bool { return it.name == alias }) {
+			return true
+		}
+	}
+	return slices.ContainsFunc(b.actions, func(a browseAction) bool { return a.argv[0] == "registry" && a.argv[2] == alias })
+}
+
+// editAlias takes the keys while an alias is edited: enter asks for the
+// registry under it, esc leaves it asking nothing.
+func (b *browser) editAlias(msg tea.KeyMsg) {
+	switch msg.Type {
+	case tea.KeyEsc, tea.KeyCtrlC:
+		b.editing = nil
+	case tea.KeyEnter:
+		switch {
+		case !resourceName.MatchString(b.alias):
+			b.aliasErr = fmt.Sprintf("%q is not a valid registry alias", b.alias)
+		case b.aliasTaken(b.alias):
+			b.aliasErr = fmt.Sprintf("%s is already declared", b.alias)
+		default:
+			b.askRegistry(b.editing, b.alias)
+			b.editing = nil
+		}
+	case tea.KeyBackspace:
+		if r := []rune(b.alias); len(r) > 0 {
+			b.alias = string(r[:len(r)-1])
+		}
+	case tea.KeyRunes, tea.KeySpace:
+		b.alias += string(msg.Runes)
 	}
 }
 
@@ -277,6 +391,9 @@ func (b *browser) View() string {
 		s.WriteString(cursor + line + "\n")
 		used++
 	}
+	if t.typ == "" {
+		s.WriteString(b.directoryView(t))
+	}
 	if t.offers != nil {
 		s.WriteString("\n" + pickGroup.Render("Offered by the registries") + "\n")
 		used += 2
@@ -290,6 +407,10 @@ func (b *browser) View() string {
 	}
 	help := "tab/shift+tab switch  ↑/↓ move  ←/→ fold  / filter  q quit"
 	switch {
+	case b.editing != nil:
+		help = "type the alias  enter add  esc back"
+	case b.acting && t.typ == "":
+		help = "tab/shift+tab switch  ↑/↓ move  i add  q quit and do it  esc cancel"
 	case t.pickable:
 		help = "tab/shift+tab switch  space pick  ←/→ fold  / filter  ctrl+a all  enter confirm  esc cancel"
 	case b.acting && t.typ == TypePreset:
@@ -298,6 +419,43 @@ func (b *browser) View() string {
 		help = "tab/shift+tab switch  ↑/↓ move  ←/→ fold  / filter  i install  d remove  q quit and do it  esc cancel"
 	}
 	s.WriteString("\n" + pickDim.Render(help))
+	return s.String()
+}
+
+// directoryView draws the entries the registries' directories propose, the
+// malformed directories, and the alias being edited.
+func (b *browser) directoryView(t *browseTab) string {
+	var s strings.Builder
+	s.WriteString("\n" + pickGroup.Render("Offered by the registries' directories") + "\n")
+	for _, p := range t.problems {
+		s.WriteString(pickDim.Render("  "+p) + "\n")
+	}
+	if len(t.directory) == 0 && len(t.problems) == 0 {
+		s.WriteString(pickDim.Render("  the configured registries publish no "+directoryFile) + "\n")
+	}
+	items := make([]browseItem, 0, len(t.directory))
+	for _, it := range t.directory {
+		items = append(items, browseItem{name: it.Alias, detail: []string{it.Source, "from " + it.from, it.Description}})
+	}
+	for i, line := range columns(items) {
+		cursor := "  "
+		if !t.onProject && i == t.dirCursor {
+			cursor = pickCursor.Render("›") + " "
+		}
+		it := t.directory[i]
+		if it.declared != "" {
+			line += pickDim.Render("  declared as " + it.declared)
+		} else if it.mark != "" {
+			line += pickDim.Render("  " + it.mark)
+		}
+		s.WriteString(cursor + line + "\n")
+		if b.editing == it {
+			s.WriteString("    " + it.Alias + " is already declared; alias: " + b.alias + pickCursor.Render("_") + "\n")
+			if b.aliasErr != "" {
+				s.WriteString("    " + pickDim.Render(b.aliasErr) + "\n")
+			}
+		}
+	}
 	return s.String()
 }
 
@@ -406,8 +564,61 @@ func loadBrowser(g Globals, d *Descriptor, r *Reporter) ([]*browseTab, error) {
 				t.offers.roots = append(t.offers.roots, root)
 			}
 		}
+		regs := tabs[len(tabs)-1]
+		entries, err := readDirectory(reg.root)
+		if err != nil {
+			regs.problems = append(regs.problems, fmt.Sprintf("the %s of %s is malformed: %v", directoryFile, alias, err))
+		}
+		for _, e := range entries {
+			it := &dirItem{directoryEntry: e, from: alias}
+			for _, a := range slices.Sorted(maps.Keys(d.Registries)) {
+				if d.Registries[a].Source == e.Source && it.declared == "" {
+					it.declared = a
+				}
+			}
+			regs.directory = append(regs.directory, it)
+		}
 	}
 	return tabs, nil
+}
+
+// directoryFile is where a registry publishes its directory: the registries it
+// proposes for discovery. Only the registries tab reads it.
+const directoryFile = "directory.yaml"
+
+// directoryEntry is one registry a directory proposes. It has no ref: the
+// registry is declared on its default branch.
+type directoryEntry struct {
+	Alias       string `yaml:"alias"`
+	Source      string `yaml:"source"`
+	Description string `yaml:"description"`
+}
+
+// readDirectory reads the directory at a registry's root: none when the
+// registry publishes none, an error when it is malformed.
+func readDirectory(root string) ([]directoryEntry, error) {
+	b, err := os.ReadFile(filepath.Join(root, directoryFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	dec := yaml.NewDecoder(bytes.NewReader(b))
+	dec.KnownFields(true)
+	var out []directoryEntry
+	if err := dec.Decode(&out); err != nil && !errors.Is(err, io.EOF) {
+		return nil, err
+	}
+	for i, e := range out {
+		if !resourceName.MatchString(e.Alias) {
+			return nil, fmt.Errorf("entry %d: %q is not a valid registry alias", i+1, e.Alias)
+		}
+		if strings.TrimSpace(e.Source) == "" {
+			return nil, fmt.Errorf("entry %d (%s) has no source", i+1, e.Alias)
+		}
+	}
+	return out, nil
 }
 
 // offered is the tree of what one registry offers of a type, nil when it offers
@@ -505,6 +716,8 @@ func browseCommand(tab string) func(Globals, []string, *Reporter) error {
 		return runBundles
 	case "presets":
 		return runPresets
+	case "registry":
+		return runRegistry
 	}
 	for _, t := range browseTabs {
 		if t.name == tab {
