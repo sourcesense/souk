@@ -249,7 +249,7 @@ func (b *browser) install(t *browseTab) {
 		argv, mark = []string{t.name, "apply", n.label}, "will apply"
 	}
 	n.mark = ""
-	if b.ask(browseAction{"+" + t.name + "\x00" + n.key(), argv}) {
+	if b.toggleAction(browseAction{"+" + t.name + "\x00" + n.key(), argv}) {
 		n.mark = mark
 	}
 }
@@ -266,25 +266,25 @@ func (b *browser) addRegistry(t *browseTab) {
 	if it.declared != "" {
 		return
 	}
-	key := "+registry\x00" + it.from + "\x00" + it.Alias
-	if i := slices.IndexFunc(b.actions, func(x browseAction) bool { return x.key == key }); i >= 0 {
-		b.actions = slices.Delete(b.actions, i, i+1)
-		it.mark = ""
-		return
-	}
-	if b.aliasTaken(it.Alias) {
+	if b.queued(it.key()) < 0 && b.aliasTaken(it.Alias) {
 		b.editing, b.alias, b.aliasErr = it, it.Alias, ""
 		return
 	}
-	b.askRegistry(it, it.Alias)
+	b.toggleRegistry(it, it.Alias)
 }
 
-// askRegistry asks for a directory entry to be declared under an alias.
-func (b *browser) askRegistry(it *dirItem, alias string) {
-	b.ask(browseAction{"+registry\x00" + it.from + "\x00" + it.Alias, []string{"registry", "add", alias, it.Source}})
-	it.mark = "will add"
-	if alias != it.Alias {
-		it.mark = "will add as " + alias
+// key is the action a directory entry is asked under, whatever its alias.
+func (it *dirItem) key() string { return "+registry\x00" + it.from + "\x00" + it.Alias }
+
+// toggleRegistry asks for a directory entry to be declared under an alias, or
+// takes it back when it was already asked.
+func (b *browser) toggleRegistry(it *dirItem, alias string) {
+	it.mark = ""
+	if b.toggleAction(browseAction{it.key(), []string{"registry", "add", alias, it.Source}}) {
+		it.mark = "will add"
+		if alias != it.Alias {
+			it.mark = "will add as " + alias
+		}
 	}
 }
 
@@ -312,7 +312,7 @@ func (b *browser) editAlias(msg tea.KeyMsg) {
 		case b.aliasTaken(b.alias):
 			b.aliasErr = fmt.Sprintf("%s is already declared", b.alias)
 		default:
-			b.askRegistry(b.editing, b.alias)
+			b.toggleRegistry(b.editing, b.alias)
 			b.editing = nil
 		}
 	case tea.KeyBackspace:
@@ -332,15 +332,21 @@ func (b *browser) remove(t *browseTab) {
 	}
 	it := &t.project[t.cursor]
 	it.mark = ""
-	if b.ask(browseAction{"-" + t.name + "\x00" + it.name, []string{t.name, "rm", it.name}}) {
+	if b.toggleAction(browseAction{"-" + t.name + "\x00" + it.name, []string{t.name, "rm", it.name}}) {
 		it.mark = "will remove"
 	}
 }
 
-// ask adds the action, or takes it back when it was already asked; it reports
-// whether the action is now asked.
-func (b *browser) ask(a browseAction) bool {
-	if i := slices.IndexFunc(b.actions, func(x browseAction) bool { return x.key == a.key }); i >= 0 {
+// queued is where the action asked under a key is among the actions, -1 when
+// none is.
+func (b *browser) queued(key string) int {
+	return slices.IndexFunc(b.actions, func(x browseAction) bool { return x.key == key })
+}
+
+// toggleAction queues the action, or takes it back when it was already queued;
+// it reports whether the action is now queued.
+func (b *browser) toggleAction(a browseAction) bool {
+	if i := b.queued(a.key); i >= 0 {
 		b.actions = slices.Delete(b.actions, i, i+1)
 		return false
 	}
@@ -572,7 +578,7 @@ func loadBrowser(g Globals, d *Descriptor, r *Reporter) ([]*browseTab, error) {
 		for _, e := range entries {
 			it := &dirItem{directoryEntry: e, from: alias}
 			for _, a := range slices.Sorted(maps.Keys(d.Registries)) {
-				if d.Registries[a].Source == e.Source && it.declared == "" {
+				if canonicalSource(d.Registries[a].Source) == canonicalSource(e.Source) && it.declared == "" {
 					it.declared = a
 				}
 			}
@@ -688,8 +694,8 @@ func (b *browser) show(r *Reporter) error {
 	return err
 }
 
-// browseType is `add` with nothing named on a type no tab picks for yet, and
-// `souk` itself: the browser on that type's tab, where i and d ask for actions.
+// browseType is `souk` itself: the browser on a type's tab, where i and d ask
+// for actions.
 // Once it is quit with q, each action is printed and run as the command it is.
 func browseType(g Globals, d *Descriptor, typ string, r *Reporter) error {
 	b, err := readBrowser(g, d, r, typ)
@@ -700,31 +706,23 @@ func browseType(g Globals, d *Descriptor, typ string, r *Reporter) error {
 	if err := b.show(r); err != nil {
 		return err
 	}
-	for _, a := range b.actions {
-		r.Printf("souk %s", strings.Join(a.argv, " "))
-		if err := browseCommand(a.argv[0])(g, a.argv[1:], r); err != nil {
-			return err
-		}
-	}
-	return nil
+	return b.run(g, r)
 }
 
-// browseCommand is what `souk <tab>` runs: the command a tab's actions are.
-func browseCommand(tab string) func(Globals, []string, *Reporter) error {
-	switch tab {
-	case "bundles":
-		return runBundles
-	case "presets":
-		return runPresets
-	case "registry":
-		return runRegistry
-	}
-	for _, t := range browseTabs {
-		if t.name == tab {
-			return typeCommand(t.typ, t.name)
+// run prints each asked action and runs it as the command it is. The first
+// that fails stops the rest, which are still printed, as not run.
+func (b *browser) run(g Globals, r *Reporter) error {
+	var failed error
+	for _, a := range b.actions {
+		cmd := "souk " + strings.Join(a.argv, " ")
+		if failed != nil {
+			r.Printf("%s (not run)", cmd)
+			continue
 		}
+		r.Printf("%s", cmd)
+		failed = commands[a.argv[0]].run(g, a.argv[1:], r)
 	}
-	return nil
+	return failed
 }
 
 // runBrowse is `souk` with no command on a terminal, inside a project.

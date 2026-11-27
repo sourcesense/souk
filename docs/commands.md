@@ -138,7 +138,9 @@ action already asks for it, `i` opens the alias for editing: `enter` asks for th
 edited alias (marked `will add as <alias>`) and refuses one still taken, `esc` leaves it asking
 nothing. Nothing is written while the browser is open: `q` quits and then prints each command
 and runs it, in the order asked, exactly as typed on the command line, its sync included; the first
-that fails stops the rest. `esc` and `ctrl+c` quit doing nothing, and the project is left exactly
+that fails stops the rest, which are still printed, each followed by `(not run)`. A directory
+entry whose source is a declared registry's, however it is spelled (`https://` or `git@`, with or without `.git` or a trailing `/`), is marked
+`declared as <alias>`. `esc` and `ctrl+c` quit doing nothing, and the project is left exactly
 as it was.
 
 ```console
@@ -148,7 +150,8 @@ added skill acme skills/pr-review to souk.yaml
 ...
 ```
 
-`souk <type> add` with nothing named opens the browser on that type's tab (see
+`souk <type> add` with nothing named opens the browser on that type's tab to pick from, with no
+actions (see
 [`souk skills …`](#souk-skills----souk-rules-) and [`souk bundles …`](#souk-bundles-)).
 
 ## souk init [--preset &lt;ref&gt;] [--no-preset]
@@ -824,7 +827,7 @@ Four subcommands, in symmetry with `skills` and `rules`. There is no `info` and 
 |---|---|
 | `ls` | The bundles this project declares, with their source and description. |
 | `ls -a` (`--all`) | What the configured registries publish. |
-| `add <name>...` | Add to the descriptor, then sync. With no name, on a terminal, it opens [the browser](#souk-the-browser) on the bundles tab, where `i` installs. |
+| `add <name>...` | Add to the descriptor, then sync. With no name, on a terminal, it opens [the browser](#souk-the-browser) on the bundles tab, where `space` picks and `enter` declares the picked bundles. |
 | `rm <name>...` | Remove from the descriptor, then sync. |
 | `update [<name>...]` | Same as `souk update`, restricted to bundles. |
 

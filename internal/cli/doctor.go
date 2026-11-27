@@ -210,12 +210,16 @@ func (dc *doctorRun) diag(level, code, resource, format string, args ...any) {
 
 // orphans are the resources under the managed destinations that neither the
 // descriptor nor the lock accounts for.
-func (dc *doctorRun) orphans() []managed {
-	known := lockDests(dc.d.Root, dc.lock)
-	for _, res := range dc.res {
-		known[dc.d.dest(res)] = true
+func (dc *doctorRun) orphans() []managed { return projectOrphans(dc.d, dc.lock, dc.res) }
+
+// projectOrphans are the resources under the managed destinations that neither
+// the resources nor the lock, when there is one, account for.
+func projectOrphans(d *Descriptor, lock *Lock, resources []Resource) []managed {
+	known := lockDests(d.Root, lock)
+	for _, res := range resources {
+		known[d.dest(res)] = true
 	}
-	return orphans(dc.d, known)
+	return orphans(d, known)
 }
 
 // adoptOrphans declares orphans unmanaged: on a terminal it asks about each

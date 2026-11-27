@@ -150,20 +150,27 @@ func TestTheBrowserPicksNothingAndQuitsOnQ(t *testing.T) {
 	}
 }
 
-// `bundles add` with no names opens the browser on the bundles tab, where
-// nothing is picked: quitting it writes nothing. Off a terminal it still needs
-// a name.
+// `bundles add` with no names opens the browser on the bundles tab to pick, as
+// the other `add`s do: i asks for nothing, and the bundles picked are declared.
+// Off a terminal it still needs a name.
 func TestBundlesAddWithNothingNamedOpensTheBrowser(t *testing.T) {
 	dir := localProject(t, localDefault, map[string]string{
 		"local-registry/bundles/tools/Taskfile.yaml": "version: '3'\n",
 	})
 	before := descriptorOf(t, dir)
-	tty(t, keySpace+keyEnter+keyQuit)
-	if code, out, errOut := run(t, "-C", dir, "bundles", "add"); code != ExitOK {
+	tty(t, "j"+"i"+keyQuit)
+	if code, out, errOut := run(t, "-C", dir, "bundles", "add", "--no-sync"); code != ExitOK || out != "" {
 		t.Fatalf("exit = %d (%q %q)", code, out, errOut)
 	}
 	if got := descriptorOf(t, dir); got != before {
-		t.Fatalf("descriptor changed:\n%s", got)
+		t.Fatalf("i asked for an action:\n%s", got)
+	}
+	tty(t, "j"+keySpace+keyEnter)
+	if code, out, errOut := run(t, "-C", dir, "bundles", "add", "--no-sync"); code != ExitOK {
+		t.Fatalf("exit = %d (%q %q)", code, out, errOut)
+	}
+	if got := descriptorOf(t, dir); !strings.Contains(got, "name: tools") || !strings.Contains(got, "source: default") {
+		t.Fatalf("tools was not declared:\n%s", got)
 	}
 	notty(t)
 	if code, _, errOut := run(t, "-C", dir, "bundles", "add"); code != ExitConfig || !strings.Contains(errOut, "needs the name") {
@@ -241,6 +248,28 @@ func TestTheBrowserAppliesAPresetAsPresetsApplyWould(t *testing.T) {
 	got := actInBrowser(t, project, strings.Repeat(keyTab, 4)+"j"+"i"+keyQuit, "presets", "apply", "team")
 	if !strings.Contains(got, "# from preset team") {
 		t.Fatalf("team was not applied:\n%s", got)
+	}
+}
+
+// When an asked action fails, the rest are not run, and every one is still
+// printed: the failed one as run, the ones after it as not run.
+func TestTheExitSummaryListsEveryActionWhenOneFails(t *testing.T) {
+	dir := twoRegistries(t)
+	b := browserOf(t, dir, "skills")
+	b.actions = []browseAction{
+		{"a", []string{"skills", "rm", "nope"}},
+		{"b", []string{"skills", "rm", "alpha"}},
+	}
+	var out strings.Builder
+	g := Globals{Dir: dir}
+	if err := b.run(g, newReporter(g, "", &out, &strings.Builder{})); err == nil {
+		t.Fatal("the failing action did not fail the run")
+	}
+	if !strings.Contains(out.String(), "souk skills rm nope") || !strings.Contains(out.String(), "souk skills rm alpha (not run)") {
+		t.Fatalf("the summary is incomplete:\n%s", out.String())
+	}
+	if !strings.Contains(descriptorOf(t, dir), "skills/alpha") {
+		t.Fatal("an action after the failure was run")
 	}
 }
 

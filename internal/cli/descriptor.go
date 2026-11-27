@@ -730,6 +730,15 @@ func (d *Descriptor) ResourcesFromLock(lock *Lock) ([]Resource, error) {
 	})
 }
 
+// ResourcesOf is ResourcesFromLock when there is a lock, Resources when there
+// is none.
+func (d *Descriptor) ResourcesOf(lock *Lock) ([]Resource, error) {
+	if lock == nil {
+		return d.Resources()
+	}
+	return d.ResourcesFromLock(lock)
+}
+
 // ResourcesWith resolves every entry, deferred ones included, against the tree
 // the expander knows.
 func (d *Descriptor) ResourcesWith(exp expander) ([]Resource, error) {
