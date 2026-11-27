@@ -571,29 +571,24 @@ func selectFrom(g Globals, d *Descriptor, typ, source, ref string, r *Reporter) 
 // pickTitle heads the picker: "Skills", "Rules".
 func pickTitle(typ string) string { return strings.ToUpper(typ[:1]) + typ[1:] + "s" }
 
-// pickEverywhere is `add` with nothing named: the picker over every configured
-// registry, and one entry per registry something was picked from.
+// pickEverywhere is `add` with nothing named: the browser on the type's tab,
+// where every configured registry's tree can be picked from, and one entry per
+// registry something was picked from.
 func pickEverywhere(g Globals, d *Descriptor, typ string, r *Reporter) ([]Entry, error) {
-	var roots []*pickNode
-	var err error
-	withSpinner(r, "reading the registries", func(quiet *Reporter) {
-		_, err = scanConfigured(g, d, typ, quiet, func(alias string, reg *registry) []found {
-			candidates := slices.DeleteFunc(slices.Clone(reg.paths[typ]), func(p string) bool {
-				return !listableLink(reg, typ, alias, p, quiet)
-			})
-			if len(candidates) > 0 {
-				roots = append(roots, pickTree(d, typ, alias, reg, candidates))
-			}
-			return nil
-		})
-	})
+	b, err := readBrowser(g, d, r, typ)
 	if err != nil {
 		return nil, err
 	}
+	tree := b.tab().offers
+	roots := tree.roots
 	if len(roots) == 0 {
 		return nil, errf(ExitConfig, "empty-source", "the configured registries expose no %s", typ)
 	}
-	picked := runPicker(r, pickTitle(typ), roots)
+	b.tab().pickable = true
+	if err := b.show(r); err != nil {
+		return nil, err
+	}
+	picked := tree.picked()
 	var out []Entry
 	for _, root := range roots {
 		var paths []string

@@ -17,6 +17,7 @@ func run(t *testing.T, args ...string) (int, string, string) {
 }
 
 func TestNoArgsPrintsUsageAndCommandList(t *testing.T) {
+	notty(t) // on a terminal, inside souk's own repository, it is the browser
 	code, _, errOut := run(t)
 	if code != ExitConfig {
 		t.Fatalf("exit = %d, want %d", code, ExitConfig)

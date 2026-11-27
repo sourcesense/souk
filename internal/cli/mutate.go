@@ -235,6 +235,9 @@ func checkSource(d *Descriptor, source string) error {
 // convention.
 func plan(g Globals, d *Descriptor, typ string, o opts, r *Reporter) ([]Entry, error) {
 	if typ == TypeBundle {
+		if len(o.args) == 0 && o.source == "" && len(o.include) == 0 && o.as == "" && o.ref == "" && !o.all && interactive(g) {
+			return nil, browseType(g, d, typ, r)
+		}
 		return planBundles(d, o)
 	}
 	if o.all && len(o.include) > 0 {

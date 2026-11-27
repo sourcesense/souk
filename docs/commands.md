@@ -90,6 +90,43 @@ and never inside the project. It has two halves, with two trust regimes:
 Deleting the directory is always safe and never changes an outcome: it costs a fetch. `--no-cache`
 is the same thing for one invocation.
 
+## souk (the browser)
+
+`souk` with no command, on a terminal and inside a project, opens the browser: one tab per
+resource type and one for the registries. Off a terminal, under `--json`, or outside a project, it
+prints the usage screen, exit 2.
+
+```console
+$ souk
+[skills]  plugins   rules   bundles   presets   registries
+
+In souk.yaml
+  changelog  main@1a2b3c4  ok
+
+Offered by the registries
+› ▾ acme
+    pr-review
+  ▾ default
+    changelog  installed
+    release-notes
+the description of the row under the cursor
+
+tab/shift+tab switch  ↑/↓ move  ←/→ fold  / filter  q quit
+```
+
+| Tab | In souk.yaml | Offered by the registries |
+|---|---|---|
+| skills, plugins, rules, bundles | the declared resources, with origin and state as in `status` | what every configured registry publishes of the type, as `ls -a` lists it, the declared ones marked `installed` |
+| presets | the presets souk.yaml records a `# from preset` comment for | the presets every configured registry publishes |
+| registries | the aliases, with source and ref | - |
+
+The registries are read once, behind a spinner, when the browser opens; one that cannot be read is
+a warning printed after it closes. The browser only reads: `q`, `esc` and `ctrl+c` quit, and the
+project is left exactly as it was.
+
+`souk <type> add` with nothing named opens the browser on that type's tab (see
+[`souk skills …`](#souk-skills----souk-rules-) and [`souk bundles …`](#souk-bundles-)).
+
 ## souk init [--preset &lt;ref&gt;] [--no-preset]
 
 Create `souk.yaml` in the current directory and apply one preset. Adopts nothing already sitting
@@ -519,7 +556,8 @@ Every entry is written in the long form: `source:` plus `include:`.
 
 **Naming nothing** opens an interactive picker: a tree of every configured registry, its plugins
 and their skills (`souk skills add`, `souk rules add`), or of one source's plugins and skills when
-`--source` or a url names it. The plugin headings are read from each plugin's `plugin.json`, in
+`--source` or a url names it. With no source either, the picker is the type's tab of
+[the browser](#souk-the-browser): tab and shift+tab show the other tabs, which pick nothing. The plugin headings are read from each plugin's `plugin.json`, in
 name order, and the skills no plugin loads come last under `altre`. Picking a plugin heading here
 picks its skills one by one, installed flat without the plugin's hooks: the whole plugin is
 `souk plugins add`.
@@ -738,8 +776,9 @@ souk: error: plugin "file-openers" is required by plugin "session-toolbox", whic
          -> souk plugins rm session-toolbox file-openers   (remove both)
 ```
 
-Naming nothing opens a flat picker: one row per plugin, with its name and description, under each
-registry. Space picks a plugin, enter confirms. Under `--json`, or with stdin not a terminal, it is
+Naming nothing opens a flat picker on the plugins tab of [the browser](#souk-the-browser): one row
+per plugin, with its name and description, under each registry. Space picks a plugin, enter
+confirms. Under `--json`, or with stdin not a terminal, it is
 exit 2, and `add --source <registry>` returns the candidates as for the other types.
 
 ```console
@@ -761,7 +800,7 @@ Four subcommands, in symmetry with `skills` and `rules`. There is no `info` and 
 |---|---|
 | `ls` | The bundles this project declares, with their source and description. |
 | `ls -a` (`--all`) | What the configured registries publish. |
-| `add <name>...` | Add to the descriptor, then sync. |
+| `add <name>...` | Add to the descriptor, then sync. With no name, on a terminal, it opens [the browser](#souk-the-browser) on the bundles tab, which only reads. |
 | `rm <name>...` | Remove from the descriptor, then sync. |
 | `update [<name>...]` | Same as `souk update`, restricted to bundles. |
 
