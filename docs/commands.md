@@ -16,6 +16,7 @@ Usage: souk [global flags] <command> [arguments]
 
 Commands:
   bundles     add, remove or list declared bundles
+  completion  print the shell completion script for zsh, bash or fish
   contribute  send the edits made to managed resources back to their registry
   doctor      report what is wrong with the project, and --fix what is mechanical
   init        create souk.yaml in the current project and apply the default preset
@@ -1137,6 +1138,28 @@ whether the lock in front of you came from this binary. Also spelled `souk --ver
 global flag: it wins wherever it appears, so `souk sync --frozen --version` prints the version and
 exits 0 without syncing. Neither needs a project: they never look for `souk.yaml`. Under `--json` the envelope's `data` is
 `{"version":"1.0.0"}`.
+
+## souk completion &lt;zsh|bash|fish&gt;
+
+Prints the completion script for one shell on stdout:
+
+```sh
+eval "$(souk completion bash)"      # ~/.bashrc
+source <(souk completion zsh)       # ~/.zshrc, after compinit
+souk completion fish | source       # ~/.config/fish/config.fish
+```
+
+For zsh the script can also be saved as `_souk` in a directory on `$fpath`.
+
+The script completes the commands, the subcommands of every group, each command's flags and the
+global flags. The arguments of `souk update`, of `skills|rules|plugins|bundles rm`, of
+`skills|rules|bundles update` and of `skills|rules info` complete the names of that type that
+`souk.yaml` declares (a glob entry contributes the names the lock records), and
+`registry rm` completes the declared aliases. Names come from the project the shell is in, or the
+one `-C` names; outside a project only commands and flags complete. A flag's value and `-C`'s
+directory fall back to the shell's file completion. Neither the script nor the completion reads a
+registry or the network. Under `--json` the envelope's `data` is `{"shell": ..., "script": ...}`.
+Any other shell is exit 2.
 
 ## souk doctor [--fix]
 

@@ -418,6 +418,7 @@ Usage: souk [global flags] <command> [arguments]
 
 Commands:
   bundles     add, remove or list declared bundles
+  completion  print the shell completion script for zsh, bash or fish
   contribute  send the edits made to managed resources back to their registry
   doctor      report what is wrong with the project, and --fix what is mechanical
   init        create souk.yaml in the current project and apply the default preset
@@ -776,6 +777,21 @@ bundles coexist with the surviving definition winning.
 ```
 souk version
 souk --version
+```
+
+### completion
+
+```
+souk completion <zsh|bash|fish>
+```
+
+Prints a completion script covering the commands, their subcommands and flags, and the names
+`souk.yaml` declares for `rm`, `update` and `info`. Load it from your shell's startup file:
+
+```sh
+eval "$(souk completion bash)"      # ~/.bashrc
+source <(souk completion zsh)       # ~/.zshrc, after compinit
+souk completion fish | source       # ~/.config/fish/config.fish
 ```
 
 ## File formats
