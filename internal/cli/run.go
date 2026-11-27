@@ -44,6 +44,8 @@ var commands = map[string]command{
 		{"--yes", "", "push without asking; the summary and the warning are still printed"},
 		{"--dry-run", "", "print the summaries and the branches that would be pushed; ask nothing, push nothing"},
 		{"-m", "<title>", "replace the commit title; the body keeps the resolved and the touched files"},
+		{"--registry", "<alias>", "the git registry a named orphan is published to, when the descriptor declares more than one"},
+		{"--path", "<path>", "where a named orphan goes in the registry, instead of skills/, plugins/ or rules/<name>"},
 	}},
 	"init": {summary: "create souk.yaml in the current project and apply the default preset", run: runInit, flags: []flag{
 		{"--preset", "<location|name>", "apply this preset instead of the default one (or $SOUK_DEFAULT_PRESET); repeatable, the first one a location"},
