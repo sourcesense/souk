@@ -29,23 +29,28 @@ var userHome = os.UserHomeDir
 // doctorRun is one invocation: the project it judges, and the tally that
 // decides the exit code.
 type doctorRun struct {
-	r     *Reporter
-	d     *Descriptor
-	lock  *Lock
-	res   []Resource
-	errs  int
-	warns int
-	regs  map[string]*registry // path registries scanned once, nil when unreadable
-	revs  map[string]string    // (source, ref) -> resolved upstream, "" when unreachable
+	r        *Reporter
+	d        *Descriptor
+	lock     *Lock
+	res      []Resource
+	adoptAll bool // --adopt-orphans: declare every orphan unmanaged without asking
+	errs     int
+	warns    int
+	regs     map[string]*registry // path registries scanned once, nil when unreadable
+	revs     map[string]string    // (source, ref) -> resolved upstream, "" when unreachable
 	// cache is read, never written: it is what lets the bundle drift check
 	// name a file for a git registry without reaching for the network.
 	cache cache
 }
 
 func runDoctor(g Globals, args []string, r *Reporter) error {
-	fix := false
+	fix, adoptAll := false, false
 	for _, a := range args {
-		if a != "--fix" {
+		switch a {
+		case "--fix":
+		case "--adopt-orphans": // a --fix that answers yes for every orphan
+			adoptAll = true
+		default:
 			return errf(ExitConfig, "unexpected-argument", "doctor does not accept %s", a)
 		}
 		fix = true
@@ -72,7 +77,7 @@ func runDoctor(g Globals, args []string, r *Reporter) error {
 	if err != nil {
 		return err
 	}
-	dc := &doctorRun{r: r, d: d, lock: lock, res: res,
+	dc := &doctorRun{r: r, d: d, lock: lock, res: res, adoptAll: adoptAll,
 		regs: map[string]*registry{}, revs: map[string]string{}, cache: newCache(g)}
 	for _, msg := range short {
 		dc.diag(LevelError, "short-form-entry", "", "%s", msg)
@@ -80,6 +85,9 @@ func runDoctor(g Globals, args []string, r *Reporter) error {
 	// --fix runs first, so every check that follows judges the fixed project.
 	if fix {
 		if err := dc.fix(); err != nil {
+			return err
+		}
+		if err := dc.adoptOrphans(interactive(g)); err != nil {
 			return err
 		}
 	}
@@ -200,12 +208,54 @@ func (dc *doctorRun) diag(level, code, resource, format string, args ...any) {
 
 // ---------------------------------------------------------------- coherence
 
-func (dc *doctorRun) coherence() {
+// orphans are the resources under the managed destinations that neither the
+// descriptor nor the lock accounts for.
+func (dc *doctorRun) orphans() []managed {
 	known := lockDests(dc.d.Root, dc.lock)
 	for _, res := range dc.res {
 		known[dc.d.dest(res)] = true
 	}
-	for _, o := range orphans(dc.d, known) {
+	return orphans(dc.d, known)
+}
+
+// adoptOrphans declares orphans unmanaged: on a terminal it asks about each
+// one; with --adopt-orphans it declares them all without asking. Anywhere else
+// it declares none, and coherence reports them.
+func (dc *doctorRun) adoptOrphans(ask bool) error {
+	if !dc.adoptAll && !ask {
+		return nil
+	}
+	var refs []string
+	for _, o := range dc.orphans() {
+		if dc.adoptAll || confirm(dc.r, fmt.Sprintf("%s %q is not declared in %s. Declare it unmanaged?", o.typ, o.name, DescriptorName)) {
+			refs = append(refs, registryPath(o.typ, o.name))
+		}
+	}
+	if len(refs) == 0 {
+		return nil
+	}
+	ed, err := openEditor(dc.d.Root)
+	if err != nil {
+		return err
+	}
+	for _, ref := range refs {
+		if err := ed.appendItem("unmanaged", []string{"- " + ref}); err != nil {
+			return err
+		}
+	}
+	d, err := ed.save(dc.d.Root)
+	if err != nil {
+		return err
+	}
+	dc.d = d
+	for _, ref := range refs {
+		dc.r.Printf("declared %s unmanaged", ref)
+	}
+	return nil
+}
+
+func (dc *doctorRun) coherence() {
+	for _, o := range dc.orphans() {
 		dir := dc.d.SkillsDir
 		if o.typ == TypeRule {
 			dir = dc.d.RulesDir

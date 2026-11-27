@@ -51,7 +51,8 @@ var commands = map[string]command{
 		{"--no-preset", "", "apply no preset: write `registries: {}`"},
 	}},
 	"doctor": {summary: "report what is wrong with the project, and --fix what is mechanical", run: runDoctor, flags: []flag{
-		{"--fix", "", "repair what can be repaired mechanically, short-form entries included"},
+		{"--fix", "", "repair what can be repaired mechanically, short-form entries included; on a terminal, ask for each orphan whether to declare it unmanaged"},
+		{"--adopt-orphans", "", "--fix, declaring every orphan unmanaged without asking"},
 	}},
 	"skills":     {summary: "add, remove or update declared skills", subs: typeSubcommands(TypeSkill, "skills"), run: typeCommand(TypeSkill, "skills")},
 	"rules":      {summary: "add, remove or update declared rules", subs: typeSubcommands(TypeRule, "rules"), run: typeCommand(TypeRule, "rules")},

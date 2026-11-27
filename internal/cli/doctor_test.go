@@ -672,6 +672,74 @@ func TestDoctorWarnsWhenAnUnmanagedResourceIsGone(t *testing.T) {
 	}
 }
 
+// orphanProject is a synced project with two orphans next to its one declared
+// skill: my-hack and their-hack, asked about in that order.
+func orphanProject(t *testing.T) string {
+	t.Helper()
+	dir := doctorProject(t, localDefault+"skills:\n  - source: default\n    include: [skills/alpha]\n", map[string]string{
+		"local-registry/skills/alpha/SKILL.md": describedSkill,
+	})
+	writeAt(t, dir, DefaultSkillsDir+"/my-hack/SKILL.md", "---\nname: my-hack\ndescription: hack\n---\n")
+	writeAt(t, dir, DefaultSkillsDir+"/their-hack/SKILL.md", "---\nname: their-hack\ndescription: hack\n---\n")
+	return dir
+}
+
+func TestDoctorFixAsksForEachOrphanOnATerminal(t *testing.T) {
+	fakeHome(t)
+	dir := orphanProject(t)
+	tty(t, keyYes, keyNo)
+	code, out := doctor(t, dir, "--fix")
+	if code != ExitOK {
+		t.Fatalf("exit = %d:\n%s", code, out)
+	}
+	desc := readFile(t, dir, DescriptorName)
+	if !strings.Contains(desc, "unmanaged:\n  - skills/my-hack\n") {
+		t.Fatalf("yes does not declare my-hack unmanaged:\n%s", desc)
+	}
+	if strings.Contains(desc, "their-hack") {
+		t.Fatalf("no declares their-hack anyway:\n%s", desc)
+	}
+	if strings.Contains(out, `"my-hack" is under`) || !strings.Contains(out, `"their-hack" is under`) {
+		t.Fatalf("only the refused orphan is still reported:\n%s", out)
+	}
+}
+
+func TestDoctorAdoptOrphansDeclaresEveryOrphanWithoutAsking(t *testing.T) {
+	fakeHome(t)
+	dir := orphanProject(t)
+	tty(t) // any prompt would be refused, and adopt nothing
+	code, out := doctor(t, dir, "--fix", "--adopt-orphans")
+	if code != ExitOK {
+		t.Fatalf("exit = %d:\n%s", code, out)
+	}
+	desc := readFile(t, dir, DescriptorName)
+	if !strings.Contains(desc, "unmanaged:\n  - skills/my-hack\n  - skills/their-hack\n") {
+		t.Fatalf("not every orphan is declared unmanaged:\n%s", desc)
+	}
+	if strings.Contains(out, "is under") || !strings.Contains(out, "0 warnings") {
+		t.Fatalf("an adopted orphan is still reported:\n%s", out)
+	}
+}
+
+func TestDoctorFixOffATerminalReportsOrphansAndLeavesThem(t *testing.T) {
+	fakeHome(t)
+	dir := orphanProject(t)
+	before := readFile(t, dir, DescriptorName)
+	notty(t)
+	code, out := doctor(t, dir, "--fix")
+	if code != ExitOK {
+		t.Fatalf("exit = %d:\n%s", code, out)
+	}
+	if after := readFile(t, dir, DescriptorName); after != before {
+		t.Fatalf("the descriptor changed off a terminal:\n%s", after)
+	}
+	for _, want := range []string{`"my-hack" is under`, `"their-hack" is under`} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("output misses %s:\n%s", want, out)
+		}
+	}
+}
+
 // shortFormFiles is a registry whose resources sit off the convention's path:
 // a skill under a category and a plugin whose directory is not its name, so a
 // rewrite has to find where each one is.
