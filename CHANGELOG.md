@@ -4,6 +4,20 @@ Derived from git history between tags.
 
 ## Unreleased
 
+## 2.1.0 - 2026-12-04
+
+### Added
+- `souk` with no command, on a terminal inside a project, opens a browser with six tabs: skills, plugins, rules, bundles, presets, registries. Each tab lists what `souk.yaml` declares and what the registries offer.
+  - `i` queues an install (or a preset apply), `d` a removal; on quit the queued commands are printed as `souk ...` and run, stopping at the first failure. `esc` discards them.
+  - The registries tab lists the entries of each registry's `directory.yaml` and adds one as `registry add`, with the alias editable when it is taken.
+- `directory.yaml` at a registry's root: a list of `alias`, `source`, `description` entries, read only by the browser's registries tab. Format in `docs/file-formats.md`.
+- `souk completion zsh|bash|fish`: commands, flags, and the names declared in `souk.yaml` for `rm`, `update`, `info` and `registry rm`.
+- `doctor --fix` on a terminal asks, for each orphan, whether to declare it unmanaged. `doctor --unmanage-orphans` declares every orphan unmanaged without asking and touches nothing else; with `--fix` both apply.
+- `contribute <orphan>` publishes an orphan as a new resource in a git registry of `souk.yaml`, at `skills/<name>`, `plugins/<name>` or `rules/<name>`, or at `--path`. `--registry <alias>` picks the registry when there is more than one (asked on a terminal). It refuses a path that already exists in the registry; `souk.yaml` is not changed.
+
+### Changed
+- `skills add`, `rules add`, `plugins add` and `bundles add` with no names open the browser on that type's tab to pick from.
+
 ## 2.0.0 - 2026-11-27
 
 souk is open source, published at `github.com/sourcesense/souk` under Apache-2.0.
