@@ -236,6 +236,29 @@ The walk skips `.git/`, the other dot directories and the registry's own `.claud
 installs or keeps for itself is never registry content, even when a `plugin.json` names a path
 inside it.
 
+### directory.yaml
+
+A registry may publish a directory at its root: `directory.yaml`, a list of other registries it
+proposes for discovery. It is read only by the registries tab of [the browser](commands.md#souk-the-browser),
+which lists the entries of every configured registry's directory and adds one at a time, as
+`souk registry add <alias> <source>` does.
+
+```yaml
+- alias: tools                                 # the alias it proposes; editable when the project already declares it
+  source: https://github.com/acme/tools.git    # written to souk.yaml as it is
+  description: the team's shared tools         # optional, shown beside the entry
+```
+
+| Key | Required | Meaning |
+|---|---|---|
+| `alias` | yes | the proposed alias, a valid registry alias |
+| `source` | yes | the registry's git url or path, written to `registries:` verbatim |
+| `description` | no | one line shown in the tab |
+
+An entry has no `ref`: the registry is declared on its default branch. Any other key, an entry
+without an alias or a source, or a file that is not a list makes the whole file malformed: the tab
+reports it in place of its entries, and the browser still opens.
+
 ## Plugins
 
 A **plugin** is a directory carrying `.claude-plugin/plugin.json`, wherever it sits in a registry,

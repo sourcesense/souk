@@ -16,6 +16,7 @@ Usage: souk [global flags] <command> [arguments]
 
 Commands:
   bundles     add, remove or list declared bundles
+  completion  print the shell completion script for zsh, bash or fish
   contribute  send the edits made to managed resources back to their registry
   doctor      report what is wrong with the project, and --fix what is mechanical
   init        create souk.yaml in the current project and apply the default preset
@@ -88,6 +89,70 @@ and never inside the project. It has two halves, with two trust regimes:
 
 Deleting the directory is always safe and never changes an outcome: it costs a fetch. `--no-cache`
 is the same thing for one invocation.
+
+## souk (the browser)
+
+`souk` with no command, on a terminal and inside a project, opens the browser: one tab per
+resource type and one for the registries. Off a terminal, under `--json`, or outside a project, it
+prints the usage screen, exit 2.
+
+```console
+$ souk
+[skills]  plugins   rules   bundles   presets   registries
+
+In souk.yaml
+  changelog  main@1a2b3c4  ok
+
+Offered by the registries
+  ▾ acme
+›   pr-review  will install
+  ▾ default
+    changelog  installed
+    release-notes
+the description of the row under the cursor
+
+tab/shift+tab switch  ↑/↓ move  ←/→ fold  / filter  i install  d remove  q quit and do it  esc cancel
+```
+
+| Tab | In souk.yaml | Offered by the registries |
+|---|---|---|
+| skills, plugins, rules, bundles | the declared resources, with origin and state as in `status` | what every configured registry publishes of the type, as `ls -a` lists it, the declared ones marked `installed` |
+| presets | the presets souk.yaml records a `# from preset` comment for | the presets every configured registry publishes |
+| registries | the aliases, with source and ref | the entries of every configured registry's [`directory.yaml`](file-formats.md#directoryyaml), each with its source, the registry proposing it and its description; one whose source is already declared is marked `declared as <alias>`, a malformed directory is reported in their place |
+
+The registries are read once, behind a spinner, when the browser opens; one that cannot be read is
+a warning printed after it closes.
+
+| Key | Action | The command it runs |
+|---|---|---|
+| `i` on an offered skill, plugin or rule | install it | `souk <type>s add --source <alias> --include <path>` |
+| `i` on an offered bundle | install it | `souk bundles add <name> --source <alias>` |
+| `i` on an offered preset | apply it | `souk presets apply <name>` |
+| `d` on a declared skill, plugin, rule or bundle | remove it | `souk <type>s rm <name>` |
+| `i` on a directory entry | declare the registry under the alias it proposes | `souk registry add <alias> <source>` |
+
+`↑` from the top of the offers moves to what souk.yaml declares, `↓` from its bottom moves back. An
+action is marked on its row (`will install`, `will apply`, `will remove`, `will add`) and pressing its key again
+takes it back. When souk.yaml already declares the alias a directory entry proposes, or another
+action already asks for it, `i` opens the alias for editing: `enter` asks for the registry under the
+edited alias (marked `will add as <alias>`) and refuses one still taken, `esc` leaves it asking
+nothing. Nothing is written while the browser is open: `q` quits and then prints each command
+and runs it, in the order asked, exactly as typed on the command line, its sync included; the first
+that fails stops the rest, which are still printed, each followed by `(not run)`. A directory
+entry whose source is a declared registry's, however it is spelled (`https://` or `git@`, with or without `.git` or a trailing `/`), is marked
+`declared as <alias>`. `esc` and `ctrl+c` quit doing nothing, and the project is left exactly
+as it was.
+
+```console
+$ souk          # i on pr-review, then q
+souk skills add --source acme --include skills/pr-review
+added skill acme skills/pr-review to souk.yaml
+...
+```
+
+`souk <type> add` with nothing named opens the browser on that type's tab to pick from, with no
+actions (see
+[`souk skills …`](#souk-skills----souk-rules-) and [`souk bundles …`](#souk-bundles-)).
 
 ## souk init [--preset &lt;ref&gt;] [--no-preset]
 
@@ -335,7 +400,7 @@ Nothing to re-resolve: no git source is selected.
 Everything is up to date.
 ```
 
-## souk contribute [--yes] [--dry-run] [-m &lt;title&gt;] [&lt;name&gt;...]
+## souk contribute [--yes] [--dry-run] [-m &lt;title&gt;] [--registry &lt;alias&gt;] [--path &lt;path&gt;] [&lt;name&gt;...]
 
 Send the edits made to managed resources back to the registry they come from. A resource is
 **diverged** when its materialised tree differs from the digest the lock records: the same test
@@ -364,6 +429,22 @@ fine.
 | `--yes` | Push every contribution without opening the screen. The summary and the warning are still printed. |
 | `-m <title>` | Replace the commit title, `<kind>/<name>: changes from <project>`. The body keeps the `resolved` and the touched files. On the screen it is every contribution's starting title. |
 | `--dry-run` | Do everything up to applying the diff to the clone, print the summaries and the branches, push nothing. It never asks. |
+| `--registry <alias>` | The git registry a named orphan is published to. Needed without a terminal when `registries:` declares more than one git registry. |
+| `--path <path>` | Where a named orphan goes in the registry, instead of `skills/<name>`, `plugins/<name>` or `rules/<name>`. One orphan per run. |
+
+A name that is no managed resource but an **orphan**, a directory under `.claude/skills/` or
+`.claude/rules/` the descriptor does not declare, is published as a new resource. Its tree is copied
+as it is into a shallow clone of a git registry of `registries:`, at `skills/<name>`,
+`plugins/<name>` (a directory with `.claude-plugin/plugin.json`) or `rules/<name>`, or at `--path`,
+and committed on `souk/<skills|plugins|rules>/<name>` with the title
+`<kind>/<name>: new from <project>` and the files in the body. With one git registry it is used;
+with more than one souk asks which, or takes `--registry`; without a terminal and without
+`--registry` it is exit 2. A path the registry already has at its `ref` is exit 2 (`path-exists`),
+and nothing is pushed. Orphans are only taken when named.
+
+The descriptor, the lock and the project are not written: the orphan stays an orphan, and `doctor`
+keeps reporting it, until the merged change is added with `souk skills|plugins|rules add`.
+`--dry-run`, `--yes`, `-m`, the screen and `--json` work as for any contribution.
 
 On a terminal, without `--yes`, `--json` or `--dry-run`, contribute builds every contribution behind
 a spinner and opens the **contribute screen**: the contributions on the left, all picked, each with
@@ -502,7 +583,8 @@ Every entry is written in the long form: `source:` plus `include:`.
 
 **Naming nothing** opens an interactive picker: a tree of every configured registry, its plugins
 and their skills (`souk skills add`, `souk rules add`), or of one source's plugins and skills when
-`--source` or a url names it. The plugin headings are read from each plugin's `plugin.json`, in
+`--source` or a url names it. With no source either, the picker is the type's tab of
+[the browser](#souk-the-browser): tab and shift+tab show the other tabs, which pick nothing. The plugin headings are read from each plugin's `plugin.json`, in
 name order, and the skills no plugin loads come last under `altre`. Picking a plugin heading here
 picks its skills one by one, installed flat without the plugin's hooks: the whole plugin is
 `souk plugins add`.
@@ -721,8 +803,9 @@ souk: error: plugin "file-openers" is required by plugin "session-toolbox", whic
          -> souk plugins rm session-toolbox file-openers   (remove both)
 ```
 
-Naming nothing opens a flat picker: one row per plugin, with its name and description, under each
-registry. Space picks a plugin, enter confirms. Under `--json`, or with stdin not a terminal, it is
+Naming nothing opens a flat picker on the plugins tab of [the browser](#souk-the-browser): one row
+per plugin, with its name and description, under each registry. Space picks a plugin, enter
+confirms. Under `--json`, or with stdin not a terminal, it is
 exit 2, and `add --source <registry>` returns the candidates as for the other types.
 
 ```console
@@ -744,7 +827,7 @@ Four subcommands, in symmetry with `skills` and `rules`. There is no `info` and 
 |---|---|
 | `ls` | The bundles this project declares, with their source and description. |
 | `ls -a` (`--all`) | What the configured registries publish. |
-| `add <name>...` | Add to the descriptor, then sync. |
+| `add <name>...` | Add to the descriptor, then sync. With no name, on a terminal, it opens [the browser](#souk-the-browser) on the bundles tab, where `space` picks and `enter` declares the picked bundles. |
 | `rm <name>...` | Remove from the descriptor, then sync. |
 | `update [<name>...]` | Same as `souk update`, restricted to bundles. |
 
@@ -1138,7 +1221,29 @@ global flag: it wins wherever it appears, so `souk sync --frozen --version` prin
 exits 0 without syncing. Neither needs a project: they never look for `souk.yaml`. Under `--json` the envelope's `data` is
 `{"version":"1.0.0"}`.
 
-## souk doctor [--fix]
+## souk completion &lt;zsh|bash|fish&gt;
+
+Prints the completion script for one shell on stdout:
+
+```sh
+eval "$(souk completion bash)"      # ~/.bashrc
+source <(souk completion zsh)       # ~/.zshrc, after compinit
+souk completion fish | source       # ~/.config/fish/config.fish
+```
+
+For zsh the script can also be saved as `_souk` in a directory on `$fpath`.
+
+The script completes the commands, the subcommands of every group, each command's flags and the
+global flags. The arguments of `souk update`, of `skills|rules|plugins|bundles rm`, of
+`skills|rules|bundles update` and of `skills|rules info` complete the names of that type that
+`souk.yaml` declares (a glob entry contributes the names the lock records), and
+`registry rm` completes the declared aliases. Names come from the project the shell is in, or the
+one `-C` names; outside a project only commands and flags complete. A flag's value and `-C`'s
+directory fall back to the shell's file completion. Neither the script nor the completion reads a
+registry or the network. Under `--json` the envelope's `data` is `{"shell": ..., "script": ...}`.
+Any other shell is exit 2.
+
+## souk doctor [--fix] [--unmanage-orphans]
 
 Everything that is wrong with the project and is not `sync`'s job. It is the only command that
 reads `~/.claude/`, and it only reads. Exit 1 when it found errors, 0 when it found only warnings.
@@ -1173,6 +1278,17 @@ souk: warning: skill "leftover" is under .claude/skills but not declared in souk
                 - skills/leftover
          -> souk sync --prune          (delete it)
 0 errors, 1 warning
+```
+
+`--fix` on a terminal asks, for each orphan, whether to declare it unmanaged; a yes adds it to
+`unmanaged:`. `--unmanage-orphans` declares every orphan without asking and touches nothing else;
+with `--fix` too, the other repairs run as well. Off a
+terminal, or with `--json`, `--fix` reports the orphans and leaves them as they are.
+
+```console
+$ souk doctor --unmanage-orphans
+declared skills/leftover unmanaged
+0 errors, 0 warnings
 ```
 
 A registry is probed because it is *configured*, not because something uses it. `registry add`

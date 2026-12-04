@@ -65,6 +65,12 @@ type opts struct {
 	args    []string
 }
 
+// namesNothing reports whether an add names no resource, no source and no
+// selection: on a terminal, it opens the browser to pick from.
+func (o opts) namesNothing() bool {
+	return len(o.args) == 0 && o.source == "" && len(o.include) == 0 && o.as == "" && o.ref == "" && !o.all
+}
+
 func parseOpts(cmd string, args []string, add bool) (opts, error) {
 	var o opts
 	for i := 0; i < len(args); i++ {
@@ -234,6 +240,9 @@ func checkSource(d *Descriptor, source string) error {
 // form: a name needs a source, and the tool builds its path from the registry
 // convention.
 func plan(g Globals, d *Descriptor, typ string, o opts, r *Reporter) ([]Entry, error) {
+	if o.namesNothing() && interactive(g) {
+		return pickEverywhere(g, d, typ, r)
+	}
 	if typ == TypeBundle {
 		return planBundles(d, o)
 	}
@@ -242,9 +251,6 @@ func plan(g Globals, d *Descriptor, typ string, o opts, r *Reporter) ([]Entry, e
 	}
 	tokens := o.args
 	if len(tokens) == 0 {
-		if o.source == "" && !o.all && len(o.include) == 0 && o.as == "" && o.ref == "" && interactive(g) {
-			return pickEverywhere(g, d, typ, r)
-		}
 		if o.source == "" {
 			return nil, errf(ExitConfig, "missing-argument", "add needs a name or a url")
 		}
