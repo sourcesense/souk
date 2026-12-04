@@ -29,31 +29,31 @@ var userHome = os.UserHomeDir
 // doctorRun is one invocation: the project it judges, and the tally that
 // decides the exit code.
 type doctorRun struct {
-	r        *Reporter
-	d        *Descriptor
-	lock     *Lock
-	res      []Resource
-	adoptAll bool // --adopt-orphans: declare every orphan unmanaged without asking
-	errs     int
-	warns    int
-	regs     map[string]*registry // path registries scanned once, nil when unreadable
-	revs     map[string]string    // (source, ref) -> resolved upstream, "" when unreachable
+	r           *Reporter
+	d           *Descriptor
+	lock        *Lock
+	res         []Resource
+	unmanageAll bool // --unmanage-orphans: declare every orphan unmanaged without asking
+	errs        int
+	warns       int
+	regs        map[string]*registry // path registries scanned once, nil when unreadable
+	revs        map[string]string    // (source, ref) -> resolved upstream, "" when unreachable
 	// cache is read, never written: it is what lets the bundle drift check
 	// name a file for a git registry without reaching for the network.
 	cache cache
 }
 
 func runDoctor(g Globals, args []string, r *Reporter) error {
-	fix, adoptAll := false, false
+	fix, unmanageAll := false, false
 	for _, a := range args {
 		switch a {
 		case "--fix":
-		case "--adopt-orphans": // a --fix that answers yes for every orphan
-			adoptAll = true
+			fix = true
+		case "--unmanage-orphans": // touches the orphans alone, unless --fix is given too
+			unmanageAll = true
 		default:
 			return errf(ExitConfig, "unexpected-argument", "doctor does not accept %s", a)
 		}
-		fix = true
 	}
 	dir, err := startDir(g)
 	if err != nil {
@@ -77,19 +77,20 @@ func runDoctor(g Globals, args []string, r *Reporter) error {
 	if err != nil {
 		return err
 	}
-	dc := &doctorRun{r: r, d: d, lock: lock, res: res, adoptAll: adoptAll,
+	dc := &doctorRun{r: r, d: d, lock: lock, res: res, unmanageAll: unmanageAll,
 		regs: map[string]*registry{}, revs: map[string]string{}, cache: newCache(g)}
 	for _, msg := range short {
 		dc.diag(LevelError, "short-form-entry", "", "%s", msg)
 	}
-	// --fix runs first, so every check that follows judges the fixed project.
+	// --fix and --unmanage-orphans run first, so every check that follows
+	// judges the fixed project.
 	if fix {
 		if err := dc.fix(); err != nil {
 			return err
 		}
-		if err := dc.adoptOrphans(interactive(g)); err != nil {
-			return err
-		}
+	}
+	if err := dc.unmanageOrphans(fix && interactive(g)); err != nil {
+		return err
 	}
 	dc.coherence()
 	dc.artefacts()
@@ -222,16 +223,16 @@ func projectOrphans(d *Descriptor, lock *Lock, resources []Resource) []managed {
 	return orphans(d, known)
 }
 
-// adoptOrphans declares orphans unmanaged: on a terminal it asks about each
-// one; with --adopt-orphans it declares them all without asking. Anywhere else
-// it declares none, and coherence reports them.
-func (dc *doctorRun) adoptOrphans(ask bool) error {
-	if !dc.adoptAll && !ask {
+// unmanageOrphans declares orphans unmanaged: with --unmanage-orphans it
+// declares them all without asking; under --fix on a terminal it asks about
+// each one. Anywhere else it declares none, and coherence reports them.
+func (dc *doctorRun) unmanageOrphans(ask bool) error {
+	if !dc.unmanageAll && !ask {
 		return nil
 	}
 	var refs []string
 	for _, o := range dc.orphans() {
-		if dc.adoptAll || confirm(dc.r, fmt.Sprintf("%s %q is not declared in %s. Declare it unmanaged?", o.typ, o.name, DescriptorName)) {
+		if dc.unmanageAll || confirm(dc.r, fmt.Sprintf("%s %q is not declared in %s. Declare it unmanaged?", o.typ, o.name, DescriptorName)) {
 			refs = append(refs, registryPath(o.typ, o.name))
 		}
 	}
@@ -247,11 +248,12 @@ func (dc *doctorRun) adoptOrphans(ask bool) error {
 			return err
 		}
 	}
-	d, err := ed.save(dc.d.Root)
-	if err != nil {
+	// written as is and recorded on dc.d, which may hold the in-memory long
+	// form of short-form entries that --unmanage-orphans alone leaves on disk
+	if err := writeFileAtomic(filepath.Join(dc.d.Root, DescriptorName), ed.bytes(), 0o644); err != nil {
 		return err
 	}
-	dc.d = d
+	dc.d.Unmanaged = append(dc.d.Unmanaged, refs...)
 	for _, ref := range refs {
 		dc.r.Printf("declared %s unmanaged", ref)
 	}

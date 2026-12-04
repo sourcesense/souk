@@ -739,7 +739,7 @@ registry's `ref`: `souk update`, then redo the edit.
 ### doctor
 
 ```
-souk doctor [--fix | --adopt-orphans]
+souk doctor [--fix] [--unmanage-orphans]
 ```
 
 Diagnoses the project - unmanaged files, a stale or uncommitted lock, a bad descriptor, a missing
@@ -747,8 +747,9 @@ or misdirected marked block, a resource whose git state does not match its `comm
 mechanically what `--fix` can. It exits 1 when it found errors, 0 when it found only warnings.
 
 An orphan is a resource under `.claude/` the descriptor does not name. `doctor --fix` on a terminal
-asks, for each one, whether to declare it unmanaged; `--adopt-orphans` declares them all without
-asking. Off a terminal, `--fix` reports orphans and leaves them as they are.
+asks, for each one, whether to declare it unmanaged; `--unmanage-orphans` declares them all without
+asking and repairs nothing else, unless `--fix` is given too. Off a terminal, `--fix` reports
+orphans and leaves them as they are.
 
 A short-form entry (`- changelog`, a plugin's bare name, or a bundle without `source:`) names no
 registry, so every other command refuses it. `doctor` reports each one, and when the descriptor
