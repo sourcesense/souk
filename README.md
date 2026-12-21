@@ -456,7 +456,7 @@ Harnesses are chosen per machine. Adding Codex here changes nothing for anyone e
 $ souk harnesses add codex
 Harnesses: claude, codex. Run souk sync to apply.
 $ souk sync
-updated skill changelog
+created skill changelog
 skipped rule commit-style for codex: codex does not load rules
 $ find .claude .agents -type f | sort
 .agents/skills/changelog/SKILL.md

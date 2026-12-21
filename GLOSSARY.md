@@ -1,14 +1,16 @@
 # souk
 
-Package manager for a project's reusable resources. Descriptor, lockfile and resources are all
-committed; the reconciliation command realigns them with what the lock declares.
+Package manager for a project's reusable resources. Descriptor and lockfile are committed; managed
+resources stay out of git unless the project opts in, and the reconciliation command realigns them
+with what the lock declares.
 
 ## Language
 
 ### Resources
 
 **skill**:
-A directory with a `SKILL.md` (frontmatter `name` + `description`) installed under `.claude/skills/<name>/`.
+A directory with a `SKILL.md` (frontmatter `name` + `description`) installed under the skill
+directories covering the machine's harnesses (`.claude/skills/<name>/`, `.agents/skills/<name>/`, ...).
 It is found wherever it sits in a registry, at any depth: the `SKILL.md` is the marker, not the path.
 A skill inside a plugin can be taken alone, without the plugin's hooks or anything else it carries.
 _Avoid_: package, agent
@@ -24,7 +26,8 @@ _Avoid_: set, group, bundle, extension
 
 **rule**:
 A directory of markdown instructions under a registry's `rules/`, installed whole at
-`.claude/rules/<name>/` and loaded natively by Claude Code, which reads that tree recursively. The
+`.claude/rules/<name>/` and loaded natively by Claude Code, which reads that tree recursively, and
+in the rules directory of a custom harness that names one. The
 individual files have no name in the domain: they are content, like the files inside a skill. A
 `README.md` at the directory's root carries the rule's description and is not installed, because
 Claude Code would load it as an instruction that applies to everything.
@@ -83,12 +86,18 @@ source, no lock entry and no digest.
 _Avoid_: local, owned, adopted, ignored
 
 **orphan**:
-A resource present under `.claude/` but absent from the descriptor, `unmanaged:` included, that is,
-put or committed by hand and never declared. Legitimate locally, reported by `doctor`, removed only
-on explicit request. A bare `.md`
-directly under `.claude/rules/` is not one: souk never materialises that shape, so it is the
-project's own rule and souk does not look at it.
+A resource present in a skill or rule directory of the machine's harnesses but absent from the
+descriptor, `unmanaged:` included, that is, put or committed by hand and never declared. Legitimate
+locally, reported by `doctor`, removed only on explicit request. A bare `.md` directly under a rules
+directory is not one: souk never materialises that shape, so it is the project's own rule and souk
+does not look at it.
 _Avoid_: untracked, stale, drift
+
+**leftover copy**:
+A copy of a managed resource in a directory the machine no longer writes it into, left there by a
+harness the machine dropped. `sync` deletes it when it matches the digest; an edited one is kept,
+and `sync` and `doctor` report it.
+_Avoid_: stale copy, orphan
 
 ### Resolution
 

@@ -350,7 +350,7 @@ the resources `commit: true` in `souk.yaml`: they are then committed, written fo
 
 ## 10. Another harness
 
-Each machine chooses its own **harnesses**, the AI coding tools souk writes for, in
+Each machine chooses its own **harnesses**, the coding-agent applications souk writes for, in
 `.souk/local.yaml`, which is never committed. Without it the machine has `[claude]`. On this clone,
 Codex too:
 
@@ -359,7 +359,7 @@ $ souk harnesses add codex
 Harnesses: claude, codex. Run souk sync to apply.
 
 $ souk sync
-updated skill changelog
+created skill changelog
 skipped rule commit-style for codex: codex does not load rules
 
 $ find .claude .agents -type f | sort
