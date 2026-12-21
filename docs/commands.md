@@ -19,6 +19,7 @@ Commands:
   completion  print the shell completion script for zsh, bash or fish
   contribute  send the edits made to managed resources back to their registry
   doctor      report what is wrong with the project, and --fix what is mechanical
+  harnesses   list, add or remove this machine's harnesses
   init        create souk.yaml in the current project and apply the default preset
   plugins     add, remove or list declared plugins
   presets     apply a preset, or list what the registries publish
@@ -1212,6 +1213,50 @@ conventional registry and short names work. If it does not, only skills can be d
 walking it for `SKILL.md`), and everything else needs an explicit `--include <path>` — a
 registry-root-relative path such as `tools/reviewer`, never a bare resource name.
 
+
+## souk harnesses &lt;ls|add|rm&gt;
+
+A **harness** is an AI coding tool souk writes resources for. Each machine names its own in
+`.souk/local.yaml`, a file that is never committed; without it the machine has `[claude]`.
+`harnesses add <name>...` and `harnesses rm <name>...` edit that file, and `harnesses ls` prints
+what `sync` does with it. The names are those of the harness table: `claude`, `codex`, `cursor`,
+`copilot`, `opencode`, `gemini`, `devin`, `amp`. Shell completion offers them.
+
+```console
+$ souk harnesses add codex cursor
+Harnesses: claude, codex, cursor. Run souk sync to apply.
+
+$ cat .souk/local.yaml
+harnesses: [claude, codex, cursor]
+```
+
+`add` creates `.souk/local.yaml` when it is missing; `rm` deletes it when the list is back to
+`[claude]`. Neither runs `sync`: the resources on disk change on the next `souk sync`.
+
+```console
+$ souk harnesses rm codex cursor
+Harnesses: claude. Run souk sync to apply.
+```
+
+A name outside the table is refused, with the valid ones:
+
+```console
+$ souk harnesses add kiro
+souk: error: unknown harness "kiro"; valid names are claude, codex, cursor, copilot, opencode, gemini, devin, amp
+```
+
+`harnesses ls` prints each harness of the machine, the directories souk writes for it, and the
+resources it skips with the reason:
+
+```console
+$ souk harnesses ls
+claude: .claude/skills, .claude/rules
+codex: .agents/skills
+  skipped plugin polaris-quality: codex does not load Claude Code plugins
+```
+
+With `--json` the payload is `{"harnesses": [{"name", "dirs", "skipped": [{"type", "name",
+"reason"}]}]}`.
 
 ## souk version
 
