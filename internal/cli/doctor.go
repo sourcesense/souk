@@ -945,11 +945,12 @@ func (dc *doctorRun) executables() []string {
 func (dc *doctorRun) fixable() []Diagnostic {
 	var out []Diagnostic
 	for _, res := range dc.uncommittedInIndex() {
-		dest := dc.d.relDests(res)
+		paths := dc.tracked(res)
 		out = append(out, Diagnostic{Level: LevelWarning, Code: "uncommitted-resource-tracked", Resource: res.Name,
 			Message: fmt.Sprintf("%s %q is not committed but git tracks %s, so the next commit still carries it\n"+
 				"         -> git rm -r --cached %s\n"+
-				"         -> souk doctor --fix          (runs it, the files stay on disk)", res.Type, res.Name, dest, dest)})
+				"         -> souk doctor --fix          (runs it, the files stay on disk)",
+				res.Type, res.Name, strings.Join(paths, ", "), strings.Join(paths, " "))})
 	}
 	listed := gitignoreBlock(dc.d.Root)
 	for _, res := range dc.res {
