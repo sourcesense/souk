@@ -482,7 +482,7 @@ func (a *presetApply) skip(format string, args ...any) {
 }
 
 // registries is the referential closure of a preset: the aliases its entries
-// name. An identical alias is a silent no-op, a different url behind the same
+// name. An alias on the same source, however spelled, is a silent no-op, a different url behind the same
 // name is exit 2 - nothing else could be right, since both are in use.
 func (a *presetApply) registries() error {
 	for _, alias := range slices.Sorted(maps.Keys(a.p.Registries)) {
@@ -491,7 +491,7 @@ func (a *presetApply) registries() error {
 			// Only the source has to agree. A channel on the project's alias
 			// is the project's own, and a preset that declares none is not
 			// asking for HEAD - it is saying nothing about the channel.
-			if cur.Source == url {
+			if canonicalSource(cur.Source) == canonicalSource(url) {
 				continue
 			}
 			return errf(ExitConfig, "alias-in-use",
@@ -545,7 +545,7 @@ func (a *presetApply) entries(section string, preset, current []Entry) error {
 // entry the preset's would be indistinguishable from.
 func declaredPath(current []Entry, e Entry, p string) bool {
 	for _, x := range current {
-		if x.Source != e.Source || x.Ref != e.Ref || x.As != e.As {
+		if canonicalSource(x.Source) != canonicalSource(e.Source) || x.Ref != e.Ref || x.As != e.As {
 			continue
 		}
 		if slices.Contains(x.Include, p) {

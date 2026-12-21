@@ -133,6 +133,29 @@ func TestPresetByLocationFollowsTheContentRules(t *testing.T) {
 	}
 }
 
+func TestPresetAliasOnTheSameSourceSpelledDifferentlyIsNoCollision(t *testing.T) {
+	loc := gitRegistry(t, map[string]string{"p.yaml": "version: 1\nregistries:\n  acme: acme-registry/\nskills:\n  - source: acme\n    include: [skills/gamma]\n"})
+	dir := presetProject(t, presetDefault+"  acme: ./acme-registry\n", nil)
+	if code, _, errOut := run(t, "-C", dir, "presets", "apply", loc+"//p.yaml"); code != ExitOK {
+		t.Fatalf("exit = %d (%q)", code, errOut)
+	}
+	if got := descriptorOf(t, dir); strings.Count(got, "acme:") != 1 {
+		t.Fatalf("alias written twice:\n%s", got)
+	}
+}
+
+func TestPresetEntryOnTheSameSourceSpelledDifferentlyIsAlreadyDeclared(t *testing.T) {
+	url := gitRegistry(t, map[string]string{"skills/gamma/SKILL.md": "---\nname: gamma\n---\ng\n"})
+	loc := gitRegistry(t, map[string]string{"p.yaml": "version: 1\nskills:\n  - source: " + url + ".git\n    include: [skills/gamma]\n"})
+	dir := presetProject(t, presetDefault+"skills:\n  - source: "+url+"\n    include: [skills/gamma]\n", nil)
+	if code, _, errOut := run(t, "-C", dir, "presets", "apply", loc+"//p.yaml"); code != ExitOK {
+		t.Fatalf("exit = %d (%q)", code, errOut)
+	}
+	if got := descriptorOf(t, dir); strings.Count(got, "skills/gamma") != 1 {
+		t.Fatalf("entry written twice:\n%s", got)
+	}
+}
+
 func TestPresetByLocationThatCannotBeReadLeavesTheDescriptorUntouched(t *testing.T) {
 	url, _, _ := presetRepo(t)
 	raw := rawServer(t, nil)
