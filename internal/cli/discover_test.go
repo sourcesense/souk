@@ -1230,3 +1230,31 @@ func TestDiscoveryNeverOffersARegistrysOwnClaudeDir(t *testing.T) {
 		})
 	}
 }
+
+// Every harness directory is, like `.claude/`, what a registry installs for
+// itself: a skill under one is never offered, whatever points at it.
+func TestDiscoveryNeverOffersARegistrysOwnHarnessDirs(t *testing.T) {
+	for _, hd := range []string{".agents", ".cursor", ".github", ".opencode", ".gemini", ".devin"} {
+		t.Run(hd, func(t *testing.T) {
+			files := map[string]string{
+				"reg/skills/alpha/SKILL.md":        "---\nname: alpha\n---\na\n",
+				"reg/" + hd + "/skills/x/SKILL.md": "---\nname: x\n---\nx\n",
+				"reg/.claude-plugin/plugin.json":   `{"name":"root","skills":["./` + hd + `/skills","./` + hd + `/skills/x"]}`,
+			}
+			dir := localProject(t, "version: 1\nregistries:\n  default: ./reg\n", files)
+			notty(t)
+			_, out, errOut := run(t, "-C", dir, "skills", "ls", "-a")
+			if code, _, e := run(t, "-C", dir, "skills", "add", "./reg", "--all"); code != ExitOK {
+				t.Fatalf("add --all exit = %d (%q)", code, e)
+			}
+			lock, _ := os.ReadFile(filepath.Join(dir, "souk.lock"))
+			all := out + errOut + string(lock)
+			if !strings.Contains(all, "alpha") {
+				t.Fatalf("skills/alpha was not found:\n%s", all)
+			}
+			if strings.Contains(all, "│ x ") || strings.Contains(all, hd+"/skills/x") {
+				t.Fatalf("discovery offered %s/skills/x:\n%s", hd, all)
+			}
+		})
+	}
+}
