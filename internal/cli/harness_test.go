@@ -312,3 +312,20 @@ func TestABadCustomHarnessIsRefused(t *testing.T) {
 		}
 	}
 }
+
+// `harnesses ls` shows a custom harness with its own directories, and
+// `harnesses add` keeps it in the file.
+func TestHarnessesCommandsKeepACustomHarness(t *testing.T) {
+	dir := localProject(t, harnessDescriptor, harnessFiles())
+	writeLocal(t, dir, "harnesses:\n  - name: mine\n    skills: tools/skills\n    rules: tools/rules\n")
+	out := mustRun(t, "-C", dir, "harnesses", "ls")
+	for _, want := range []string{"mine", "tools/skills", "tools/rules"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("ls lacks %q:\n%s", want, out)
+		}
+	}
+	mustRun(t, "-C", dir, "harnesses", "add", "codex")
+	if got := readFile(t, dir, LocalName); !strings.Contains(got, "skills: tools/skills") || !strings.Contains(got, "codex") {
+		t.Fatalf("local.yaml = %q", got)
+	}
+}

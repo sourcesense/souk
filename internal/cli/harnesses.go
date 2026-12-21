@@ -97,7 +97,14 @@ func editLocal(root string, add bool, names []string) ([]string, error) {
 	}
 	var out []string
 	for _, n := range seq.Content {
-		out = append(out, n.Value)
+		name := n.Value
+		// A custom harness is a mapping: it goes by its name.
+		for i := 0; n.Kind == yaml.MappingNode && i+1 < len(n.Content); i += 2 {
+			if n.Content[i].Value == "name" {
+				name = n.Content[i+1].Value
+			}
+		}
+		out = append(out, name)
 	}
 	if len(out) == 0 || slices.Equal(out, []string{"claude"}) && len(top.Content) == 2 {
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
@@ -157,7 +164,7 @@ func harnessesLs(d *Descriptor, r *Reporter) error {
 					dirs = append(dirs, dir)
 				}
 			}
-			for _, dir := range atDirs(dirs, d.SkillsDir, d.RulesDir) {
+			for _, dir := range dirs {
 				if !slices.Contains(hr.Dirs, dir) {
 					hr.Dirs = append(hr.Dirs, dir)
 				}
