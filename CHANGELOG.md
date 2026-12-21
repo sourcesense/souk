@@ -19,12 +19,13 @@ souk writes skills for harnesses other than Claude Code, chosen per machine, and
 - Harnesses: `claude`, `codex`, `cursor`, `copilot`, `opencode`, `gemini`, `devin`, `amp`, and `custom` mappings with their own `skills:` and optional `rules:` directories. Each machine names its own in `.souk/local.yaml`, never committed; absent means `[claude]`.
   - `sync` writes each skill into the fewest directories that cover the machine's harnesses (`.claude/skills`, `.agents/skills`, ...). Plugins and rules reach Claude Code only, plus rules for a `custom` harness with `rules:`; every skip is one `skipped ...` line.
   - A `custom` harness's paths go into a marked block of `.git/info/exclude`.
-- `souk harnesses ls|add|rm`: list the machine's harnesses, their directories and what each skips; add or remove names in `.souk/local.yaml`. Neither `add` nor `rm` syncs. Completion offers the names.
+- `souk harnesses ls|add|rm`: list the machine's harnesses, their directories and what each skips; add or remove names in `.souk/local.yaml`, `rm` custom harnesses included. Neither `add` nor `rm` syncs. Completion offers the names.
+- After a harness change, `sync` deletes each copy in a directory the machine no longer writes when it matches the lock's digest; an edited copy is kept, with a `kept ...` line, and stays out of git. `doctor` warns about both.
 - `commit_harnesses:` in `souk.yaml`: the harnesses committed resources are written for, on every machine, `[claude]` when absent.
 
 ### Changed
 - The `.gitignore` block lists each resource not committed in every directory any harness can read, plus `/.souk/local.yaml`. It depends on `souk.yaml` alone and is the same on every machine.
-- `doctor` checks divergence, orphans and shadowed resources in the directories of every harness on the machine, home directories included; each skipped resource is an info line. The `.gitattributes` `-text` patterns cover every directory souk writes on the machine.
+- `doctor` checks divergence, orphans and shadowed resources in the directories of every harness on the machine, home directories included, and names only the copies missing; each skipped resource is an info line. It warns, with the `git rm -r --cached <path>` command, about a committed resource tracked outside the directories covering `commit_harnesses`. The `.gitattributes` `-text` patterns cover every directory souk writes on the machine.
 - `unmanaged:` protects a name in every skill or rule directory of every harness.
 - Discovery in a registry skips `.agents/`, `.cursor/`, `.github/skills/`, `.opencode/`, `.gemini/` and `.devin/`, as it skips `.claude/`.
 

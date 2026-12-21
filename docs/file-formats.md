@@ -206,7 +206,7 @@ nothing is committed twice.
 
 ## .souk/local.yaml
 
-The machine's **harnesses**: the AI coding tools souk writes resources for. Optional and never
+The machine's **harnesses**: the coding-agent applications souk writes resources for. Optional and never
 committed (`/.souk/local.yaml` is always a line of the `.gitignore` block); absent or empty means
 `harnesses: [claude]`. `souk harnesses add|rm` edit it; its only key is `harnesses`.
 

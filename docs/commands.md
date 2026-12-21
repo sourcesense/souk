@@ -2,10 +2,9 @@
 
 # Commands
 
-There is one usage screen, printed by `souk help`, `souk -h`, `souk --help` and by an unknown
-command. Individual commands have no `--help` of their own — `souk sync --help` is
-`souk: error: sync does not accept --help`, exit 2 — and a bad flag or argument *of a command*
-prints the error alone, not the screen (`souk: error: sync does not accept --bogus`). An
+The top-level usage screen is printed by `souk help`, `souk -h`, `souk --help` and by an unknown
+command. Every command and subcommand has its own `--help` (below). A bad flag or argument *of a
+command* prints the error alone, not the screen (`souk: error: sync does not accept --bogus`). An
 unrecognised word in the command's own position — a stray global flag included — is an unknown
 command, so it does print the screen: `souk --bogusflag status` is
 `souk: error: unknown command --bogusflag` followed by the usage, exit 2.
@@ -1234,7 +1233,8 @@ registry-root-relative path such as `tools/reviewer`, never a bare resource name
 
 ## souk harnesses &lt;ls|add|rm&gt;
 
-A **harness** is an AI coding tool souk writes resources for. Each machine names its own in
+A **harness** is a coding-agent application souk writes resources for: Claude Code, Codex,
+Cursor, Copilot and the others of the table. Each machine names its own in
 `.souk/local.yaml`, a file that is never committed; without it the machine has `[claude]`.
 `harnesses add <name>...` and `harnesses rm <name>...` edit that file, and `harnesses ls` prints
 what `sync` does with it. The names are those of the harness table: `claude`, `codex`, `cursor`,
@@ -1249,7 +1249,10 @@ harnesses: [claude, codex, cursor]
 ```
 
 `add` creates `.souk/local.yaml` when it is missing; `rm` deletes it when the list is back to
-`[claude]`. Neither runs `sync`: the resources on disk change on the next `souk sync`.
+`[claude]`. `rm` also takes the name of a custom harness. Neither runs `sync`: the resources on disk
+change on the next `souk sync`. That sync deletes each copy in a directory the machine no longer
+writes when it matches the digest in `souk.lock`; an edited copy stays where it is, and `sync`
+prints a `kept ...` line for it. `souk.lock` and `.gitignore` do not change.
 
 ```console
 $ souk harnesses rm codex cursor
@@ -1330,7 +1333,9 @@ that an installed plugin's `hooks/hooks.json` or `.mcp.json` names and its insta
 carry; a plugin whose `plugin.json` `dependencies` names a plugin not installed beside it, which
 Claude Code does not load (an error); a plugin installed together with one of its own skills
 installed alone, which Claude Code loads twice; unreachable registries - every alias in `registries:`, not only the ones an entry names; a resource
-not committed that git still tracks; a committed resource the souk block in `.gitignore`
+git still tracks at a path kept out of git (not committed, or committed but outside the directories
+covering `commit_harnesses`); a copy left in a directory the machine no longer writes, after a
+harness change; a committed resource the souk block in `.gitignore`
 still lists; a missing `-text` `.gitattributes` entry when git is set to
 convert newlines; and `core.filemode=false` with executable managed files.
 

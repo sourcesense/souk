@@ -279,17 +279,16 @@ func (dc *doctorRun) coherence() {
 			dc.bundleState(res)
 			continue
 		}
-		for _, h := range dc.d.Harnesses {
-			if why := skipReason(res.Type, h); why != "" {
-				dc.diag(LevelInfo, "skipped-resource", res.Name, "skipped %s %s for %s: %s", res.Type, res.Name, h.name, why)
-			}
+		for _, line := range dc.d.skipped(res) {
+			dc.diag(LevelInfo, "skipped-resource", res.Name, "%s", line)
 		}
-		switch dc.d.state(res, dc.lock) {
-		case StateMissing:
+		missing, drifted := dc.d.copyStates(res, dc.lock)
+		switch {
+		case len(missing) > 0:
 			dc.diag(LevelError, "resource-missing", res.Name,
 				"%s %q is declared in %s but missing from %s; run `souk sync`",
-				res.Type, res.Name, DescriptorName, dc.d.relDests(res))
-		case StateDrifted:
+				res.Type, res.Name, DescriptorName, strings.Join(missing, ", "))
+		case len(drifted) > 0:
 			dc.diag(LevelWarning, "digest-drifted", res.Name,
 				"%s %q differs from the digest %s records: the next sync overwrites it, with a visible diff in git\n"+
 					"         -> souk sync --restore       (restore it now)\n"+
@@ -297,6 +296,21 @@ func (dc *doctorRun) coherence() {
 					"         -> or drop the entry and declare `unmanaged: [%s]`",
 				res.Type, res.Name, LockName, registryPath(res.Type, res.Name))
 		}
+	}
+
+	exclude, prefix := excludeFile(dc.d.Root)
+	for _, c := range leftoverCopies(dc.d, dc.lock, dc.res, excludedEntries(exclude, prefix)) {
+		p := rel(dc.d.Root, c.dest)
+		if c.drifted {
+			dc.diag(LevelWarning, "leftover-copy", c.res.Name,
+				"%s %q is still at %s, which this machine no longer writes, and differs from the digest %s records: sync leaves it in place\n"+
+					"         -> delete it by hand once the change is kept elsewhere",
+				c.res.Type, c.res.Name, p, LockName)
+			continue
+		}
+		dc.diag(LevelWarning, "leftover-copy", c.res.Name,
+			"%s %q is still at %s, which this machine no longer writes; run `souk sync` to delete it",
+			c.res.Type, c.res.Name, p)
 	}
 
 	dc.unmanagedState()
@@ -947,11 +961,15 @@ func (dc *doctorRun) fixable() []Diagnostic {
 	var out []Diagnostic
 	for _, res := range dc.uncommittedInIndex() {
 		paths := dc.tracked(res)
+		what := "is not committed"
+		if res.Commit {
+			what = "is committed only for commit_harnesses"
+		}
 		out = append(out, Diagnostic{Level: LevelWarning, Code: "uncommitted-resource-tracked", Resource: res.Name,
-			Message: fmt.Sprintf("%s %q is not committed but git tracks %s, so the next commit still carries it\n"+
+			Message: fmt.Sprintf("%s %q %s but git tracks %s, so the next commit still carries it\n"+
 				"         -> git rm -r --cached %s\n"+
 				"         -> souk doctor --fix          (runs it, the files stay on disk)",
-				res.Type, res.Name, strings.Join(paths, ", "), strings.Join(paths, " "))})
+				res.Type, res.Name, what, strings.Join(paths, ", "), strings.Join(paths, " "))})
 	}
 	listed := gitignoreBlock(dc.d.Root)
 	for _, res := range dc.res {
@@ -1012,14 +1030,11 @@ func (dc *doctorRun) fix() error {
 	return nil
 }
 
-// uncommittedInIndex are the resources not committed that git still has in its
-// index.
+// uncommittedInIndex are the resources git still has in its index at a path
+// they are kept out of git at.
 func (dc *doctorRun) uncommittedInIndex() []Resource {
 	var out []Resource
 	for _, res := range dc.res {
-		if res.Commit {
-			continue
-		}
 		if dc.tracked(res) != nil {
 			out = append(out, res)
 		}
@@ -1043,12 +1058,16 @@ func (dc *doctorRun) untrack(name string) error {
 	return nil
 }
 
-// tracked are the destinations of a resource git has in its index, project
-// relative.
+// tracked are the paths of a resource kept out of git that git has in its
+// index, project relative: every directory souk can write it into, except
+// those covering commit_harnesses when it is committed.
 func (dc *doctorRun) tracked(res Resource) []string {
 	var out []string
-	for _, dest := range dc.d.dests(res) {
-		p := rel(dc.d.Root, dest)
+	for _, dir := range dc.d.everyDir(res.Type) {
+		if res.Commit && slices.Contains(typeDirs(res.Type, dc.d.CommitHarnesses), dir) {
+			continue
+		}
+		p := path.Join(dir, res.Name)
 		if files, err := git(dc.d.Root, "ls-files", "--", p); err == nil && files != "" {
 			out = append(out, p)
 		}

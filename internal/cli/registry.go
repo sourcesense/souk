@@ -104,15 +104,24 @@ func scanRegistry(root, name string) (*registry, error) {
 	return r, nil
 }
 
-// harnessDirs are the directories a harness reads in a project. In a registry
-// they hold what it installs for itself, which is never registry content.
-var harnessDirs = []string{".claude", ".agents", ".cursor", ".github/skills", ".opencode", ".gemini", ".devin"}
+// harnessDirs are the directories each harness of the table owns in a
+// project. In a registry they hold what it installs for itself, which is never
+// registry content.
+func harnessDirs() []string {
+	var out []string
+	for _, h := range harnessTable {
+		if h.own != "" {
+			out = append(out, h.own)
+		}
+	}
+	return out
+}
 
 // underHarnessDir reports whether a slash-separated path lies in a harness
 // directory.
 func underHarnessDir(p string) bool {
 	p = "/" + p + "/"
-	return slices.ContainsFunc(harnessDirs, func(d string) bool { return strings.Contains(p, "/"+d+"/") })
+	return slices.ContainsFunc(harnessDirs(), func(d string) bool { return strings.Contains(p, "/"+d+"/") })
 }
 
 // convention reports whether an entry of the type's directory is a resource of

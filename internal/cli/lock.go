@@ -76,7 +76,7 @@ func (l *Lock) managedResources(d *Descriptor) []managed {
 	var out []managed
 	for _, typ := range []string{TypeSkill, TypePlugin, TypeRule} {
 		for _, e := range l.list(typ) {
-			for _, dir := range append(writableDirs(typ), d.customDirs(typ)...) {
+			for _, dir := range d.everyDir(typ) {
 				out = append(out, managed{name: e.Name, typ: typ,
 					dest: filepath.Join(d.Root, filepath.FromSlash(dir), e.Name)})
 			}

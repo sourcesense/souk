@@ -37,10 +37,19 @@ func runHarnesses(g Globals, args []string, r *Reporter) error {
 	if len(rest) == 0 {
 		return errf(ExitConfig, "invalid-invocation", "harnesses %s needs at least one harness name", sub)
 	}
+	// rm also takes the machine's custom harnesses, by their name.
+	valid := harnessNames()
+	if sub == "rm" {
+		for _, h := range d.Harnesses {
+			if !slices.Contains(valid, h.name) {
+				valid = append(valid, h.name)
+			}
+		}
+	}
 	for _, name := range rest {
-		if _, ok := lookupHarness(name); !ok {
+		if !slices.Contains(valid, name) {
 			return errf(ExitConfig, "unknown-harness", "unknown harness %q; valid names are %s",
-				name, strings.Join(harnessNames(), ", "))
+				name, strings.Join(valid, ", "))
 		}
 	}
 	names, err := editLocal(d.Root, sub == "add", rest)
@@ -85,26 +94,28 @@ func editLocal(root string, add bool, names []string) ([]string, error) {
 	if len(seq.Content) == 0 {
 		seq.Content = []*yaml.Node{{Kind: yaml.ScalarNode, Value: "claude"}}
 	}
-	scalar := func(n *yaml.Node, name string) bool { return n.Kind == yaml.ScalarNode && n.Value == name }
-	for _, name := range names {
-		has := slices.ContainsFunc(seq.Content, func(n *yaml.Node) bool { return scalar(n, name) })
-		switch {
-		case add && !has:
-			seq.Content = append(seq.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: name})
-		case !add:
-			seq.Content = slices.DeleteFunc(seq.Content, func(n *yaml.Node) bool { return scalar(n, name) })
-		}
-	}
-	var out []string
-	for _, n := range seq.Content {
+	// A custom harness is a mapping: it goes by its name.
+	nameOf := func(n *yaml.Node) string {
 		name := n.Value
-		// A custom harness is a mapping: it goes by its name.
 		for i := 0; n.Kind == yaml.MappingNode && i+1 < len(n.Content); i += 2 {
 			if n.Content[i].Value == "name" {
 				name = n.Content[i+1].Value
 			}
 		}
-		out = append(out, name)
+		return name
+	}
+	for _, name := range names {
+		has := slices.ContainsFunc(seq.Content, func(n *yaml.Node) bool { return nameOf(n) == name })
+		switch {
+		case add && !has:
+			seq.Content = append(seq.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: name})
+		case !add:
+			seq.Content = slices.DeleteFunc(seq.Content, func(n *yaml.Node) bool { return nameOf(n) == name })
+		}
+	}
+	var out []string
+	for _, n := range seq.Content {
+		out = append(out, nameOf(n))
 	}
 	if len(out) == 0 || slices.Equal(out, []string{"claude"}) && len(top.Content) == 2 {
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
@@ -147,17 +158,7 @@ func harnessesLs(d *Descriptor, r *Reporter) error {
 	for _, h := range d.Harnesses {
 		hr := row{Name: h.name, Dirs: []string{}, Skipped: []skipped{}}
 		for _, typ := range []string{TypeSkill, TypePlugin, TypeRule} {
-			var reads []string
-			switch typ {
-			case TypeSkill:
-				reads = h.skills
-			case TypePlugin:
-				if h.plugins {
-					reads = []string{DefaultSkillsDir}
-				}
-			case TypeRule:
-				reads = []string{h.rules}
-			}
+			reads := h.loads(typ, false)
 			var dirs []string
 			for _, dir := range typeDirs(typ, d.Harnesses) {
 				if slices.Contains(reads, dir) {
