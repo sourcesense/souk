@@ -2,6 +2,7 @@ package cli
 
 import (
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -12,9 +13,11 @@ import (
 const GitignoreName = ".gitignore"
 
 // ignored is the exact path of every managed resource not committed, as a
-// root-anchored `.gitignore` pattern, sorted so the block is stable.
+// root-anchored `.gitignore` pattern, plus the machine's own `.souk/local.yaml`,
+// sorted so the block is stable. It depends on the descriptor alone, never on
+// the machine's harnesses.
 func ignored(d *Descriptor, resources []Resource) []string {
-	var out []string
+	out := []string{"/" + LocalName}
 	for _, r := range resources {
 		if !r.Commit {
 			out = append(out, ignorePatterns(d, r)...)
@@ -24,12 +27,12 @@ func ignored(d *Descriptor, resources []Resource) []string {
 	return out
 }
 
-// ignorePatterns are the lines of the managed block that name one resource,
-// one per destination.
+// ignorePatterns are the lines of the managed block that name one resource:
+// one per directory souk can write it into for any harness.
 func ignorePatterns(d *Descriptor, r Resource) []string {
 	var out []string
-	for _, dest := range d.dests(r) {
-		out = append(out, "/"+rel(d.Root, dest)+"/")
+	for _, dir := range atDirs(writableDirs(r.Type), d.SkillsDir, d.RulesDir) {
+		out = append(out, "/"+path.Join(dir, r.Name)+"/")
 	}
 	return out
 }

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"fmt"
 	"io/fs"
 	"os"
 	"path"
@@ -175,6 +176,11 @@ func (s *syncer) run() error {
 	lock := &Lock{Version: LockVersion, GeneratedBy: "souk " + Version,
 		SkillsDir: s.d.SkillsDir, RulesDir: s.d.RulesDir}
 	for _, res := range resources {
+		for _, h := range s.d.Harnesses {
+			if why := skipReason(res.Type, h); why != "" {
+				s.notes = append(s.notes, fmt.Sprintf("skipped %s %s for %s: %s", res.Type, res.Name, h.name, why))
+			}
+		}
 		entry, err := s.materialise(res)
 		if err != nil {
 			if codeOf(err) != ExitNetwork {
@@ -232,7 +238,7 @@ func (s *syncer) run() error {
 	// Step 3: what the previous lock tracked and the new one does not, wherever
 	// it used to live - a changed skills_dir moves a resource the same way a
 	// removed line deletes it.
-	s.deletes = obsolete(s.prev, lock, s.d.Root)
+	s.deletes = obsolete(s.prev, lock, s.d.Root, s.d.unmanagedDests())
 	// Deleting what the tool never tracked is an explicit action, never a
 	// consequence of a plain sync.
 	if s.mode.prune {
@@ -336,18 +342,27 @@ func (s *syncer) apply() error {
 }
 
 // obsolete is the deletion set: what the previous lock tracked at a destination
-// the new lock does not occupy. A missing previous lock tracks nothing, so
-// nothing is deleted - removing an orphan is the job of --prune.
-func obsolete(prev, next *Lock, root string) []managed {
+// the new lock does not occupy, one entry per resource with every such copy.
+// A missing previous lock tracks nothing, so nothing is deleted - removing an
+// orphan is the job of --prune. What the project declared its own is never one.
+func obsolete(prev, next *Lock, root string, own map[string]bool) []managed {
 	keep := map[string]bool{}
 	for _, m := range next.managedResources(root) {
 		keep[m.dest] = true
 	}
 	var out []managed
+	at := map[string]int{}
 	for _, m := range prev.managedResources(root) {
-		if !keep[m.dest] {
-			out = append(out, m)
+		if keep[m.dest] || own[m.dest] {
+			continue
 		}
+		key := m.typ + "\x00" + m.name
+		if i, ok := at[key]; ok {
+			out[i].also = append(out[i].also, m.dest)
+			continue
+		}
+		at[key] = len(out)
+		out = append(out, m)
 	}
 	return out
 }
@@ -466,6 +481,19 @@ func (s *syncer) materialise(res Resource) (LockEntry, error) {
 	entry.Resolved = resolved
 
 	dests := s.d.dests(res)
+	// Skipped for every harness of this machine: still resolved and locked, so
+	// the lock is the same everywhere, and never written.
+	if len(dests) == 0 {
+		if entry.Digest = s.pinned(res, entry); entry.Digest == "" {
+			t, err := s.tree(res, entry)
+			if err != nil {
+				return entry, err
+			}
+			entry.Digest = digestOf(res, t)
+		}
+		s.rows = append(s.rows, SyncRow{res.Name, res.Type, ActionUnchanged})
+		return entry, nil
+	}
 	curs := make([]tree, len(dests))
 	curErrs := make([]error, len(dests))
 	for i, dest := range dests {
@@ -735,17 +763,11 @@ func (d *Descriptor) treeRoot(res Resource, dest string) string {
 	return dest
 }
 
-// dirs are the project-relative directories a type is materialised into: one
-// per destination, every caller works from the list. A bundle has none: its
-// tree lives under BundlesDir.
+// dirs are the project-relative directories a type is materialised into on
+// this machine, for its harnesses. A bundle has none: its tree lives under
+// BundlesDir.
 func (d *Descriptor) dirs(typ string) []string {
-	switch typ {
-	case TypeRule:
-		return []string{d.RulesDir}
-	case TypeBundle:
-		return nil
-	}
-	return []string{d.SkillsDir}
+	return atDirs(typeDirs(typ, d.Harnesses), d.SkillsDir, d.RulesDir)
 }
 
 // dests are where a resource is materialised: a directory for a skill or a
@@ -764,9 +786,13 @@ func (d *Descriptor) dests(res Resource) []string {
 }
 
 // readResource reads the resource's first destination: the copy a contribution
-// and a manifest are read from.
+// and a manifest are read from. A resource this machine does not write has none.
 func readResource(d *Descriptor, res Resource) (tree, error) {
-	return readAt(d, res, d.dests(res)[0])
+	dests := d.dests(res)
+	if len(dests) == 0 {
+		return nil, os.ErrNotExist
+	}
+	return readAt(d, res, dests[0])
 }
 
 // readAt reads what is already at one destination as a materialised tree, so

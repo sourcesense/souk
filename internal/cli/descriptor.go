@@ -100,6 +100,9 @@ type Descriptor struct {
 	// Commit is the top-level `commit:`, false when absent: whether the managed
 	// resources are committed or listed in the `.gitignore` block.
 	Commit bool
+	// Harnesses are this machine's, from `.souk/local.yaml`: not part of
+	// souk.yaml, and never of the lock.
+	Harnesses []harness
 }
 
 // Registry is one declared alias: where it points, and the ref every entry
@@ -318,6 +321,9 @@ func parseDescriptor(b []byte, root string) (*Descriptor, error) {
 			return nil, err
 		}
 	}
+	if d.Harnesses, err = loadHarnesses(root); err != nil {
+		return nil, err
+	}
 	return d, nil
 }
 
@@ -481,7 +487,7 @@ func (d *Descriptor) unmanagedDests() map[string]bool {
 	out := make(map[string]bool, len(d.Unmanaged))
 	for _, ref := range d.Unmanaged {
 		typ, name := unmanagedType(ref)
-		for _, dir := range d.dirs(typ) {
+		for _, dir := range atDirs(writableDirs(namespace(typ)), d.SkillsDir, d.RulesDir) {
 			out[filepath.Join(d.Root, filepath.FromSlash(dir), name)] = true
 		}
 	}
