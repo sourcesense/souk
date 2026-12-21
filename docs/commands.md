@@ -267,8 +267,24 @@ $ souk status
 The reconciliation command, and the only writer of the managed destinations. It reads the previous
 lock, resolves the descriptor, materialises what is missing or divergent, deletes what the lock
 used to track and the descriptor no longer declares, seeds each bundle's resources, regenerates
-the bundle aggregator, splices the marked block into the project's `Taskfile.yaml`, and writes the
-lock last.
+the bundle aggregator, splices the marked blocks into the project's `Taskfile.yaml`, `.gitignore`
+and `.git/info/exclude`, and writes the lock last.
+
+It writes for the harnesses of the machine (`.souk/local.yaml`, `[claude]` without it; see
+[`souk harnesses`](#souk-harnesses-lsaddrm)): each skill into the fewest directories that cover
+them, plugins and rules for Claude Code only. Every resource a harness skips is one line:
+
+```console
+$ souk sync
+updated skill changelog
+skipped plugin polaris-quality for codex: codex does not load Claude Code plugins
+skipped rule commit-style for codex: codex does not load rules
+```
+
+The `.gitignore` block lists the managed resources not committed, in every directory souk can write
+for any harness, and `/.souk/local.yaml`; it depends on `souk.yaml` alone, and the lock records no
+destination, so neither changes between machines. `sync` never touches the git index: a resource
+git still tracks is `doctor`'s to report.
 
 | Flag | Meaning |
 |---|---|
@@ -276,7 +292,7 @@ lock last.
 | `--check` | Judge coherence only. See [CI](ci.md). |
 | `--frozen` | Materialise exactly what the lock pins; never resolve a ref, never rewrite the lock. See [CI](ci.md). |
 | `--restore` | Rebuild every managed resource from the lock, drift included — the managed zone of each bundle, the aggregator and the marked block with it. What to reach for after deleting `.claude/` or `.souk/`, or after losing a hand-edit fight. It seeds a missing resource and touches nothing else under `<resources_dir>/`. |
-| `--prune` | Also delete orphans: skill, plugin and rule directories under the managed destinations that nothing declares. Never happens without this flag. |
+| `--prune` | Also delete orphans: skill, plugin and rule directories in the directories of the machine's harnesses that nothing declares. Never happens without this flag. |
 
 `--check` cannot be combined with a mode that writes - `--frozen`, `--prune` or `--restore`:
 
@@ -766,8 +782,9 @@ souk: error: skill name "changelog" is declared twice by two entries that both s
 
 ## souk plugins …
 
-A plugin is installed whole, under `<skills_dir>/<name>/`, `<name>` being the `name` in its
-`plugin.json` (see [File formats](file-formats.md#plugins) for what is installed). Three
+A plugin is installed whole, under `.claude/skills/<name>/`, `<name>` being the `name` in its
+`plugin.json` (see [File formats](file-formats.md#plugins) for what is installed), when `claude` is
+among the machine's harnesses; every other harness skips it, and `sync` says so. Three
 subcommands; `souk update` moves plugins with everything else.
 
 | Subcommand | Purpose |
@@ -782,8 +799,9 @@ subcommands; `souk update` moves plugins with everything else.
 `--include`, which names the plugin's directory (`.` for a plugin at the registry's root):
 
 ```console
-$ souk plugins add polaris-quality
-added plugin polaris-quality to souk.yaml
+$ souk plugins add polaris-quality --source default
+added plugin default plugins/polaris-quality to souk.yaml
+updated block .gitignore
 created plugin polaris-quality
 
 $ souk plugins add --source vendor --include tools/quality
@@ -1034,12 +1052,12 @@ souk: error: presets/loosebundle.yaml:4: bundle entry "release" names no registr
          -> souk doctor --fix          (rewrites every short-form entry)
 ```
 
-`resources_dir` is refused in a preset for the same reason `skills_dir` and `rules_dir` are: where
-a project installs is the project's choice.
+`resources_dir`, `commit` and `commit_harnesses` are refused in a preset: where a project installs
+and what it commits is the project's choice.
 
 ```console
 $ souk presets info backend
-souk: error: presets/backend.yaml:3: unknown key "resources_dir" in a preset; the allowed keys are version, description, registries, skills, rules, bundles
+souk: error: presets/backend.yaml:3: unknown key "resources_dir" in a preset; the allowed keys are version, description, registries, skills, plugins, rules, bundles
 ```
 
 What a preset cannot know is whether the *project* already has a resource of that name. `--dry-run`
@@ -1253,6 +1271,7 @@ $ souk harnesses ls
 claude: .claude/skills, .claude/rules
 codex: .agents/skills
   skipped plugin polaris-quality: codex does not load Claude Code plugins
+  skipped rule commit-style: codex does not load rules
 ```
 
 With `--json` the payload is `{"harnesses": [{"name", "dirs", "skipped": [{"type", "name",
@@ -1290,17 +1309,19 @@ Any other shell is exit 2.
 
 ## souk doctor [--fix] [--unmanage-orphans]
 
-Everything that is wrong with the project and is not `sync`'s job. It is the only command that
-reads `~/.claude/`, and it only reads. Exit 1 when it found errors, 0 when it found only warnings.
+Everything that is wrong with the project and is not `sync`'s job. It checks the directories of
+every harness on the machine, and it is the only command that reads the home directories those
+harnesses load skills from (`~/.claude/skills`, `~/.agents/skills`, ...), and it only reads. Exit 1
+when it found errors, 0 when it found only warnings.
 
 A declared resource whose tree differs from its digest is a warning that names the ways out:
 `souk sync --restore` to restore it, `souk contribute` to keep the edit by pushing it to the
 registry, or dropping the entry and declaring the destination `unmanaged`.
 
-It reports: orphans under the managed destinations; resources declared `unmanaged` with nothing at
+It reports: orphans in the skill and rule directories of the machine's harnesses; resources declared `unmanaged` with nothing at
 their destination; declared resources that are missing or drifted;
-resources a path registry no longer carries; names that collide with a user-level resource in
-`~/.claude/`; names that differ only by case; a missing, uncommitted or stale lock; skills without
+resources a path registry no longer carries; names that collide with a user-level resource in the
+home directories of the machine's harnesses; names that differ only by case; a missing, uncommitted or stale lock; skills without
 a `SKILL.md` or with incomplete frontmatter; a skill whose manifest `name` is not its directory
 name; a resource whose `description` is empty, and a registry rule with no frontmatter
 `description` at all, which is what `rules ls -a` prints; over-long manifests and descriptions;
@@ -1309,7 +1330,7 @@ that an installed plugin's `hooks/hooks.json` or `.mcp.json` names and its insta
 carry; a plugin whose `plugin.json` `dependencies` names a plugin not installed beside it, which
 Claude Code does not load (an error); a plugin installed together with one of its own skills
 installed alone, which Claude Code loads twice; unreachable registries - every alias in `registries:`, not only the ones an entry names; a resource
-with `commit: false` that git still tracks; a committed resource the souk block in `.gitignore`
+not committed that git still tracks; a committed resource the souk block in `.gitignore`
 still lists; a missing `-text` `.gitattributes` entry when git is set to
 convert newlines; and `core.filemode=false` with executable managed files.
 
@@ -1352,8 +1373,27 @@ souk: warning: registry ../acme-registry (alias acme) is not a readable director
 A path alias is a directory to stat and a git alias a ref to resolve, and an alias that entries do
 use is still reported once, not twice.
 
-A gitignored `.claude/skills/` is no error: keeping managed resources out of git is what
-`commit: false` declares.
+Each resource a harness of the machine skips is an info line, never a warning (`-q` hides it):
+
+```console
+$ souk doctor
+souk: info: skipped plugin polaris-quality for codex: codex does not load Claude Code plugins
+souk: info: skipped rule commit-style for codex: codex does not load rules
+0 errors, 0 warnings
+```
+
+A skill the user installed in the home directory of one of the machine's harnesses is a warning,
+because the harness loads both:
+
+```console
+$ souk doctor
+souk: info: skipped rule commit-style for codex: codex does not load rules
+souk: warning: skill "changelog" is installed at user level too
+           project: .agents/skills/changelog, .claude/skills/changelog
+           user:    /tmp/home/.agents/skills/changelog
+         -> rename the project one with `as`; souk does not touch the user's home
+0 errors, 1 warning
+```
 
 ### What doctor checks about bundles
 
@@ -1387,18 +1427,20 @@ files are the project's from the moment they land. `--fix` gains nothing destruc
 either: it never deletes or rewrites a seeded resource.
 
 `--fix` handles only what is mechanical, and only what the run actually raised: it runs
-`git rm -r --cached` on a resource with `commit: false` that git still tracks (the files stay on
-disk), rewrites the souk block in `.gitignore` when it lists a committed resource, and adds the
-`-text` patterns to `.gitattributes`.
+`git rm -r --cached` on a resource not committed that git still tracks (the files stay on disk),
+rewrites the souk block in `.gitignore` when it lists a committed resource, and adds the `-text`
+patterns to `.gitattributes` for every directory souk writes on this machine. A project whose
+`.claude/skills/` went into git before meets the first one:
 
 ```console
 $ souk doctor
-souk: warning: skill "alpha" has commit: false but git tracks .claude/skills/alpha, so the next commit still carries it
-         -> souk doctor --fix          (git rm --cached, the files stay on disk)
+souk: warning: skill "changelog" is not committed but git tracks .claude/skills/changelog, so the next commit still carries it
+         -> git rm -r --cached .claude/skills/changelog
+         -> souk doctor --fix          (runs it, the files stay on disk)
 0 errors, 1 warning
 
 $ souk doctor --fix
-untracked .claude/skills/alpha
+untracked .claude/skills/changelog
 0 errors, 0 warnings
 ```
 

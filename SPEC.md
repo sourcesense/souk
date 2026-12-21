@@ -2,14 +2,15 @@
 
 Package manager per le risorse riusabili di un progetto: **skills**, **plugins**, **rules**,
 **bundles**, componibili in **presets**. Descrittore dichiarativo + lockfile + comando di riconciliazione. Gli
-artefatti scaricati vengono committati insieme al descrittore, ma restano di `souk`: chi lavora sul
-progetto con Claude **deve** usare `souk` per modificarli, oppure dichiararli `unmanaged` e
-prenderseli in carico (sezione 3).
+artefatti scaricati sono materializzati per gli **harness** che ogni macchina sceglie (Claude Code,
+Codex, Cursor, ...), restano fuori da git salvo `commit: true` e restano di `souk`: chi lavora sul
+progetto **deve** usare `souk` per modificarli, oppure dichiararli `unmanaged` e prenderseli in
+carico (sezione 3).
 
 - Linguaggio: **Go** (binario singolo, git via CLI o go-git). Niente templating: nessuna risorsa
   viene renderizzata, i file sono copiati byte per byte
-- Scope: **sempre progetto**. Nessuna installazione utente/globale: `~/.claude` non viene mai
-  scritto, e l'unico comando che lo legge e' `doctor` (sezione 8)
+- Scope: **sempre progetto**. Nessuna installazione utente/globale: la home dell'utente non viene
+  mai scritta, e l'unico comando che legge le directory home degli harness e' `doctor` (sezione 8)
 
 ---
 
@@ -17,9 +18,10 @@ prenderseli in carico (sezione 3).
 
 | Termine | Significato |
 |---|---|
-| **skill** | Directory con `SKILL.md` (+ risorse) installata in `.claude/skills/<name>/` (default, sezione 3) |
-| **plugin** | Directory con `.claude-plugin/plugin.json`, installata in `.claude/skills/<name>/` con `<name>` = il `name` del `plugin.json`, e caricata da Claude Code come plugin con tutto cio' che porta: skill, hook, mod, server MCP, agent, comandi (sezione 4) |
-| **rule** | Directory di istruzioni markdown installata intera in `.claude/rules/<name>/` (default), letta ricorsivamente da Claude Code |
+| **harness** | Strumento di coding AI per cui `souk` scrive risorse: `claude`, `codex`, `cursor`, `copilot`, `opencode`, `gemini`, `devin`, `amp`, o un `custom`. Ogni macchina sceglie i suoi in `.souk/local.yaml` (sezione 2) |
+| **skill** | Directory con `SKILL.md` (+ risorse) installata in `<dir>/<name>/` per ogni directory di skill che copre gli harness della macchina (`.claude/skills/`, `.agents/skills/`, ...; sezione 2) |
+| **plugin** | Directory con `.claude-plugin/plugin.json`, installata in `.claude/skills/<name>/` con `<name>` = il `name` del `plugin.json`, e caricata da Claude Code come plugin con tutto cio' che porta: skill, hook, mod, server MCP, agent, comandi (sezione 4). Solo per `claude` |
+| **rule** | Directory di istruzioni markdown installata intera in `.claude/rules/<name>/`, letta ricorsivamente da Claude Code. Solo per `claude` e per un harness `custom` con `rules:` |
 | **bundle** | Un `Taskfile.yaml`, gli script che chiama e le risorse che semina: due zone con due regimi, decise dalla posizione (sezione 4) |
 | **preset** | `souk.yaml` parziale pubblicato in un registry: insieme riusabile di skills/plugins/rules/bundles |
 | **registry** | Repo git (o path locale) che espone skills/plugins/rules/bundles/presets secondo convenzione: un file marcatore o una cartella |
@@ -28,16 +30,18 @@ prenderseli in carico (sezione 3).
 
 | | Destinazione | Committato | Gestione |
 |---|---|---|---|
-| skills | `.claude/skills/` (default) | **si** | **managed**: cancellabile e ricostruibile da `souk sync` |
-| plugins | `.claude/skills/` (default) | **si** | **managed** |
-| rules | `.claude/rules/` (default) | **si** | **managed** |
+| skills | le directory di skill degli harness (sezione 2) | no, salvo `commit: true` | **managed**: cancellabile e ricostruibile da `souk sync` |
+| plugins | `.claude/skills/` | no, salvo `commit: true` | **managed** |
+| rules | `.claude/rules/` | no, salvo `commit: true` | **managed** |
 | bundles | `.souk/bundles/` **e** `<resources_dir>/<name>/` | **si** | **entrambi**: la zona sotto `.souk/` e' managed, quella seminata e' del progetto (sezione 4) |
-| unmanaged | `.claude/skills/`, `.claude/rules/` | **si** | **del progetto**: dichiarate in `souk.yaml` e mai toccate (sezione 3) |
+| unmanaged | le directory di skill e rule degli harness | del progetto | **del progetto**: dichiarate in `souk.yaml` e mai toccate (sezione 3) |
 | presets | nessuna: mutano `souk.yaml` | n/a | **nessuna**: macro espanso one-shot (sezione 5) |
 
 Le risorse managed sono un albero **riproducibile**; i file seminati da un bundle sono **codice del
-progetto**. Committare le prime e' vendoring, non ownership: stanno in git perche' un worktree o un
-clone nuovo devono funzionare senza lanciare niente.
+progetto**. Le prime dipendono dagli harness della macchina, quindi restano fuori da git (ADR-0015):
+il repository porta solo cio' che e' uguale per tutti - descrittore, lock e bundle - e un clone o un
+worktree nuovo lancia `souk sync` una volta. `commit: true` le committa per un ambiente che non
+lancia `souk` (sezione 3).
 
 "Managed" e' letterale: `sync` confronta il `digest` di cio' che trova sul filesystem con quello del
 lock e, se divergono, **ri-scarica la risorsa dal source e sovrascrive**, senza conferma. Una
@@ -47,8 +51,7 @@ una risorsa solo per questo progetto la dichiara **`unmanaged:`** (sezione 3) e 
 `souk` non la scrive, non la cancella e non la segnala. Chi sperimenta e basta usa un nome che non
 compare nel descrittore, e in quel caso `sync` non lo tocca comunque (sezione 7, orfani).
 
-Poiche' l'albero managed e' committato, il ripristino non ha una sorgente locale autorevole da cui
-partire: il source e' l'unica copia autorevole di cio' che il lock dichiara. Quindi **`sync` puo'
+Il ripristino non ha una sorgente locale autorevole da cui partire: il source e' l'unica copia autorevole di cio' che il lock dichiara. Quindi **`sync` puo'
 richiedere rete**, ma solo in caso di drift e solo se la cache di contenuto non copre gia' quella
 revisione (sezione 2): albero allineato al lock = no-op offline (sezione 7).
 
@@ -67,27 +70,69 @@ progetto/
   souk.lock            # lockfile, committato
   Taskfile.yaml        # del progetto: souk ci scrive solo il blocco marcato (sezione 4)
   .claude/
-    skills/             # skill e plugin: managed, committato (default, override: skills_dir)
-    rules/              # managed, committato (default, override: rules_dir)
+    skills/             # skill e plugin per claude: managed, ignorato da git salvo commit: true
+    rules/              # rule per claude: managed, ignorato da git salvo commit: true
+  .agents/
+    skills/             # skill per codex e gli altri harness che la leggono: managed, ignorato
   .souk/
+    local.yaml          # gli harness di questa macchina: mai committato
     bundles/            # managed, committato: zona generata dei bundle (sezione 4)
   resources/            # seminata dai bundle, poi del progetto (override: resources_dir)
 ```
 
-Le due destinazioni managed sono **configurabili** con `skills_dir` e `rules_dir` (sezione 3): sono
-path relativi alla root del progetto, e ovunque in questo documento `.claude/skills/` e
-`.claude/rules/` vanno letti come "la destinazione configurata", default incluso. Skill e plugin
-condividono `skills_dir`: un plugin e' una directory sotto la destinazione delle skill che porta un
-`plugin.json`. Per skill e rule il meccanismo e' generico - una skill e' una directory con
-`SKILL.md`, una rule una directory di `.md` - e il valore di default e' l'unica cosa che le lega a
-un agente in particolare. Il plugin e' il formato di Claude Code.
+### Harness
 
-`sync` riscrive in `.gitignore` il blocco fra `# souk:begin` e `# souk:end` con i path esatti delle
-risorse managed dichiarate `commit: false` (sezione 3): crea il file se manca, toglie il blocco
-quando resta vuoto e cancella il file se il blocco era tutto il suo contenuto. Tutto cio' che sta
-fuori dai marker sopravvive byte per byte. L'altra eccezione e' `doctor --fix`, che riscrive lo
-stesso blocco quando elenca una risorsa committata e aggiunge la riga `-text` a `.gitattributes`
-(sezioni 6 e 8).
+Le destinazioni managed dipendono dagli **harness** della macchina, elencati in `.souk/local.yaml`
+(ADR-0015). Il file e' opzionale e mai committato; assente o vuoto vale `harnesses: [claude]`. Unica
+chiave `harnesses`: nomi della tabella o mappe `custom`. Un nome o una chiave ignota e' exit 2 con
+l'elenco dei validi. `souk harnesses add|rm` lo modificano, `souk harnesses ls` lo mostra.
+
+| Nome | Directory di skill (progetto) | Directory di skill (home) | Rules | Plugins |
+|---|---|---|---|---|
+| `claude` | `.claude/skills` | `~/.claude/skills` | `.claude/rules` | si |
+| `codex` | `.agents/skills` | `~/.agents/skills` | saltate | saltati |
+| `cursor` | `.agents/skills`, `.claude/skills`, `.cursor/skills` | `~/.cursor/skills`, `~/.agents/skills`, `~/.claude/skills` | saltate | saltati |
+| `copilot` | `.agents/skills`, `.claude/skills`, `.github/skills` | `~/.copilot/skills`, `~/.agents/skills` | saltate | saltati |
+| `opencode` | `.agents/skills`, `.claude/skills`, `.opencode/skills` | `~/.config/opencode/skills`, `~/.claude/skills`, `~/.agents/skills` | saltate | saltati |
+| `gemini` | `.agents/skills`, `.gemini/skills` | `~/.gemini/skills`, `~/.agents/skills` | saltate | saltati |
+| `devin` | `.agents/skills`, `.devin/skills` | `~/.config/devin/skills`, `~/.agents/skills` | saltate | saltati |
+| `amp` | `.agents/skills`, `.claude/skills` | `~/.config/agents/skills`, `~/.agents/skills`, `~/.claude/skills` | saltate | saltati |
+
+```yaml
+harnesses:
+  - codex
+  - name: mine                 # custom: nomina le proprie directory
+    skills: tools/skills
+    rules: tools/rules         # opzionale; senza, le rule sono saltate per questo harness
+```
+
+- Una skill si scrive nel minor numero di directory che coprono tutti gli harness della macchina; a
+  parita' vince `.agents/skills`, poi `.claude/skills`. `[claude]` -> `.claude/skills`; `[codex]` ->
+  `.agents/skills`; `[claude, opencode]` -> `.claude/skills`; `[claude, codex]` -> entrambe.
+- Un plugin si scrive solo se `claude` e' fra gli harness, in `.claude/skills/<name>/`. Skill e
+  plugin condividono quella directory: un plugin e' una directory che porta un `plugin.json`.
+- Una rule si scrive solo per `claude` (`.claude/rules/<name>/`) e per un `custom` con `rules:`.
+- `sync` stampa una riga per ogni risorsa e harness che salta (`skipped plugin pstack for codex:
+  codex does not load Claude Code plugins`). Una risorsa saltata da tutti gli harness della macchina
+  e' comunque risolta e lockata, mai scritta.
+
+### Cosa va in git
+
+`sync` riscrive in `.gitignore` il blocco fra `# souk:begin` e `# souk:end`, calcolato dal solo
+descrittore e quindi uguale su ogni macchina:
+
+- per ogni risorsa non committata, il suo path in ogni directory che `souk` puo' scrivere per un
+  harness della tabella (`.claude/skills/<name>/`, `.agents/skills/<name>/`, `.claude/rules/<name>/`);
+- per ogni risorsa committata, il suo path in quelle directory fuori da quelle che coprono
+  `commit_harnesses` (sezione 3);
+- `/.souk/local.yaml`.
+
+Crea il file se manca; tutto cio' che sta fuori dai marker sopravvive byte per byte. Le destinazioni
+di un harness `custom` vanno in un blocco marcato di `.git/info/exclude`, locale al clone, mai in
+`.gitignore`. L'altra eccezione e' `doctor --fix`, che riscrive il blocco di `.gitignore` quando
+elenca una risorsa committata, esegue `git rm -r --cached` su una risorsa non committata ancora
+tracciata e aggiunge le righe `-text` a `.gitattributes` (sezioni 6 e 8). `sync` non tocca mai
+l'indice di git.
 
 `.souk/` porta la stessa regola di `.claude/`: non si edita a mano, il `sync` successivo lo
 riscrive. `<resources_dir>/` e' l'opposto - `souk` ci scrive un file solo se manca - e non e' una
@@ -130,11 +175,11 @@ potuto ripristinare.
 ### Integrazione per sola materializzazione
 
 `souk` scrive i propri file (`souk.yaml`, `souk.lock`), le destinazioni managed e la zona dei bundle
-sotto `.souk/`. **Due file dell'utente contengono una regione riscritta da `souk`**: il
+sotto `.souk/`. **Tre file dell'utente contengono una regione riscritta da `souk`**: il
 `Taskfile.yaml` del progetto, che riceve un blocco di tre righe fra `# souk:begin` e `# souk:end`
-(sezione 4), e `.gitignore`, che riceve fra gli stessi marker i path delle risorse non committate
-(sezione 2). Sono le uniche eccezioni, insieme alle righe che `doctor --fix` aggiunge a
-`.gitattributes` (sezione 8).
+(sezione 4), `.gitignore`, che riceve fra gli stessi marker i path delle risorse non committate, e
+`.git/info/exclude`, che riceve quelli di un harness `custom` (sezione 2). Sono le uniche eccezioni,
+insieme alle righe che `doctor --fix` aggiunge a `.gitattributes` (sezione 8).
 
 Le rules sono un meccanismo nativo dell'agente, che carica da solo `.claude/rules/*.md`: `souk` si
 limita a materializzarle nella directory, quindi non esiste nessun file di integrazione da tenere in
@@ -146,11 +191,11 @@ directory sotto `.claude/skills/` che porta un `plugin.json`, senza install e se
 in `.claude/settings.json` ne' in `.mcp.json`, che sono file del progetto, e Claude Code unisce gli
 hook di un plugin a quelli del progetto.
 
-Un clone o un worktree nuovo e' gia' completo: rules e plugin sono committati, quindi l'agente li
-vede senza lanciare nulla.
+Un clone o un worktree nuovo ha descrittore, lock e bundle; skill, plugin e rule arrivano col primo
+`souk sync`, oppure sono gia' nel clone se dichiarati `commit: true`.
 
-Questo vincola il meccanismo alle rules che vivono in una directory. Un agente che legge le
-istruzioni da un singolo file dell'utente (Codex e `AGENTS.md`) resta fuori scope (sezione 10).
+Questo vincola il meccanismo alle rules che vivono in una directory. Un harness che legge le
+istruzioni da un singolo file dell'utente (Codex e `AGENTS.md`) salta le rule (sezione 10).
 
 ---
 
@@ -160,9 +205,9 @@ istruzioni da un singolo file dell'utente (Codex e `AGENTS.md`) resta fuori scop
 # yaml-language-server: $schema=https://raw.githubusercontent.com/sourcesense/souk/main/souk.schema.json
 version: 1
 
-skills_dir: .claude/skills     # opzionale, default .claude/skills
-rules_dir: .claude/rules       # opzionale, default .claude/rules
 resources_dir: resources       # opzionale, default resources: dove i bundle seminano
+commit: false                  # opzionale, default false: risorse managed fuori da git
+commit_harnesses: [claude]     # opzionale, default [claude]: per chi si scrivono le risorse committate
 
 registries:
   default: github.com/sourcesense/claude-registry   # un alias come gli altri
@@ -257,22 +302,24 @@ unmanaged:                     # risorse che scrive il progetto: souk non le toc
   stessa directory. Il glob e' rifiutato perche' la lista e' esattamente cio' che `--prune`
   risparmia, e un pattern farebbe dipendere la sopravvivenza da un match invece che da una riga
   scritta da qualcuno
-- **`commit`**: booleano, default `true`. `commit: false` in cima al descrittore tiene fuori da git
-  ogni risorsa managed; `commit:` su una entry long-form di `skills`, `plugins` o `rules` vale per
-  le risorse che quella entry seleziona e vince sul valore in cima, nei due sensi. `sync` scrive i
-  path delle risorse non committate nel blocco di `.gitignore` (sezione 2). Un bundle non e' una
-  risorsa managed e non ha `commit:`
+- **`commit`**: booleano, default `false`. `commit: true` in cima al descrittore committa ogni
+  risorsa managed; `commit:` su una entry long-form di `skills`, `plugins` o `rules` vale per le
+  risorse che quella entry seleziona e vince sul valore in cima, nei due sensi. `sync` scrive i path
+  delle risorse non committate nel blocco di `.gitignore` (sezione 2). Un bundle e' sempre
+  committato e non ha `commit:`
+- **`commit_harnesses`**: lista degli harness per cui si scrivono le risorse committate, default
+  `[claude]`; solo nomi della tabella, `custom` e' exit 2. Una risorsa `commit: true` si scrive, su
+  ogni macchina, nelle directory che coprono `commit_harnesses` con la regola della sezione 2,
+  qualunque siano gli harness della macchina; le copie per gli altri harness della macchina seguono
+  la regola normale e sono ignorate da git
 - **Il versioning e' sempre una ref git**: branch, tag o sha. Nessun semver, nessun range, nessuna
   risoluzione di dipendenze. `ref` identifica il repo per intero, non la singola risorsa. Un source
   per path non ha ref
-- **`skills_dir` / `rules_dir`**: destinazioni delle risorse managed, path relativi alla root del
-  progetto, default `.claude/skills` e `.claude/rules`. Un path assoluto o che esce dalla root e'
-  exit 2, come per un source per path. Cambiarli e' un cambio di descrittore come un altro: il
-  `sync` successivo cancella le risorse managed dalla vecchia destinazione (sono nel lock
-  precedente, sezione 7 passo 3) e le materializza nella nuova. Non esistono destinazioni multiple
-  in contemporanea: quello e' il multi-target, fuori scope (sezione 10)
-- **`resources_dir`**: dove i bundle seminano, default `resources`. Stesse regole di path delle due
-  sopra, ma **non e' una destinazione managed**: nessuna entry di lock registra un file seminato,
+- **Le destinazioni non stanno nel descrittore**: appartengono agli harness della macchina (sezione
+  2). Un path non standard e' un harness `custom` in `.souk/local.yaml`
+- **`resources_dir`**: dove i bundle seminano, default `resources`. Path relativo alla root del
+  progetto; un path assoluto o che esce dalla root e' exit 2, come per un source per path. **Non e'
+  una destinazione managed**: nessuna entry di lock registra un file seminato,
   quindi cambiarla non e' un move. Il `sync` successivo semina i file mancanti nella nuova
   directory e lascia la vecchia esattamente dov'e': quei file sono del progetto, e `souk` non
   cancella cio' che non possiede
@@ -314,7 +361,7 @@ componente del suo path nel registry.
 Due risorse dello stesso tipo che risolvono al medesimo nome sono **exit 2**, con entrambi i source
 e i path nel messaggio. Il confronto e' **case-insensitive**: `golang-review` e `Golang-Review` sono
 una collisione, perche' su macOS e Windows le due destinazioni sono lo stesso file. Skill e plugin
-condividono `skills_dir`, quindi per la collisione sono **un solo tipo**: una skill e un plugin con
+condividono `.claude/skills/`, quindi per la collisione sono **un solo tipo**: una skill e un plugin con
 lo stesso nome sono exit 2 in `add` e in `sync`, mai una sovrascrittura.
 
 Il rimedio e' `as`, che nomina esplicitamente la destinazione:
@@ -436,9 +483,9 @@ registry/
 ### Plugin
 
 Un **plugin** e' una risorsa (ADR-0012): si dichiara sotto `plugins:`, si materializza in
-`<skills_dir>/<name>/` con `<name>` = il `name` del suo `plugin.json`, ha una entry di lock e un
-`digest`, ed e' committato e managed come una skill. Claude Code lo carica da li' con tutto cio' che
-porta, quindi funziona in un clone o in un worktree nuovo senza lanciare niente (ADR-0004).
+`.claude/skills/<name>/` con `<name>` = il `name` del suo `plugin.json` quando `claude` e' fra gli
+harness della macchina, ha una entry di lock e un `digest`, ed e' managed come una skill. Claude
+Code lo carica da li' con tutto cio' che porta. Ogni altro harness lo salta.
 
 **Cosa si materializza** e' il plugin come lo legge Claude Code, con i path relativi del source:
 
@@ -633,9 +680,9 @@ dentro `souk.yaml`, dopo la quale non esiste piu'.
 `plugins`, `rules`, `bundles` - con **grammatica identica a quella di `souk.yaml`** (sezione 3):
 long-form, `ref`, `include`/`exclude`, `as`, `excludes`.
 
-`skills_dir`, `rules_dir` e `resources_dir` non sono fra le sette: dove un progetto installa le
-proprie risorse managed, e dove un bundle semina cio' che il progetto poi possiede, e' una scelta
-del progetto e non di un preset. `unmanaged` non e' fra le sette per la stessa ragione, piu' una:
+`resources_dir`, `commit` e `commit_harnesses` non sono fra le sette: cosa un progetto committa, e
+dove un bundle semina cio' che il progetto poi possiede, e' una scelta del progetto e non di un
+preset. `unmanaged` non e' fra le sette per la stessa ragione, piu' una:
 sono risorse che quel progetto scrive, e un registry non puo' saperne niente. Una chiave fuori
 dalle sette e' exit 2 come qualunque altra chiave ignota.
 
@@ -761,8 +808,6 @@ Generato, committato, mai editato a mano.
 ```yaml
 version: 1
 generated_by: souk 0.1.0
-skills_dir: .claude/skills     # le destinazioni con cui il lock e' stato scritto
-rules_dir: .claude/rules
 
 sources:
   - url: github.com/sourcesense/claude-registry
@@ -816,10 +861,9 @@ Il lock non ha una sezione `unmanaged` e non ha `resources_dir`: le risorse unma
 source ne' digest, e nessun file seminato e' registrato da nessuna parte. Cio' che il lock ignora e'
 esattamente cio' su cui `souk` non riportera' mai.
 
-`skills_dir` e `rules_dir` sono le destinazioni managed del descrittore al momento della scrittura:
-sono cio' che permette al `sync` successivo di sapere **dove** stanno le risorse del lock precedente
-quando il descrittore le cambia (sezione 3), e restano funzione pura del descrittore come tutto il
-resto del file.
+Il lock non registra destinazioni: e' identico su ogni macchina, qualunque siano i suoi harness, e
+resta funzione pura del descrittore. Il digest copre l'albero della risorsa, non la sua
+destinazione.
 
 `ref: main` + `resolved: <sha>`: `sync` usa sempre `resolved`. Solo `souk update` ri-risolve
 `ref` e riscrive il lock. Una entry di `sources` e' identificata da `(url, ref)`: lo stesso repo su
@@ -982,10 +1026,11 @@ dichiara.
 E' la modalita' della pipeline che deve **installare**, non solo verificare, e la differenza con
 `--check` e' netta: `--check` risponde a "descrittore, lock e albero sono coerenti?" senza scrivere
 niente; `--frozen` risponde a "materializza cio' che il lock dichiara, e fallisci se il lock non e'
-gia' allineato al descrittore". In un progetto `souk` l'albero e' committato, quindi in CI la
-domanda normale e' quella di `--check`; `--frozen` serve a chi non committa l'albero managed (un
-container di build, un job che parte da un export senza `.claude/`) e a chi vuole essere certo che
-la pipeline non possa muovere un pin. I due flag sono combinabili solo nel senso di lanciarli in
+gia' allineato al descrittore". Un checkout nuovo non ha le risorse non committate, quindi in CI
+`--check` le riporta come mancanti: il gate e' `--frozen`, che le materializza e fallisce se il lock
+non e' allineato, seguito da un `git status` pulito, che mostra ogni file committato che `--frozen`
+ha dovuto riscrivere. `--check` da solo e' il gate su una working copy gia' syncata e per le risorse
+`commit: true`. I due flag sono combinabili solo nel senso di lanciarli in
 sequenza: insieme sulla stessa riga sono exit 2, perche' `--check` non scrive per definizione.
 
 `--restore` ripristina le risorse managed mancanti o con digest divergente - la zona managed dei
@@ -1000,8 +1045,7 @@ Idempotente. Interrompibile: scritture su file temporaneo + rename, **atomiche p
 albero**. Un'interruzione lascia un sottoinsieme applicato che il `sync` successivo completa (safe,
 perche' la semina non tocca i file esistenti). Nessun lock fra processi: due `sync` concorrenti dallo
 stesso lock producono gli stessi byte, e il caso peggiore - uno materializza mentre l'altro fa
-`--prune` - lascia uno stato misto che il `sync` successivo ripara e che, essendo l'albero
-committato, e' visibile in `git status`.
+`--prune` - lascia uno stato misto che il `sync` successivo ripara.
 
 ### Orfani e `--prune`
 
@@ -1016,9 +1060,11 @@ Due situazioni diverse, che `sync` tratta in modo opposto:
 Cancellare `souk.lock` a mano trasforma quindi ogni risorsa obsoleta in orfana: il lock e' l'unica
 memoria di cio' che era tracciato.
 
-Una risorsa **orfana** e' una directory in `.claude/skills/` o in `.claude/rules/` che ne' il lock
-ne' `unmanaged:` conoscono: tipicamente una risorsa copiata a mano. Sotto `.claude/skills/` una
-directory con un `plugin.json` e' un plugin orfano, le altre sono skill orfane. Un `.md` nudo direttamente sotto
+Una risorsa **orfana** e' una directory in una directory di skill o di rule degli harness della
+macchina che ne' il lock ne' `unmanaged:` conoscono: tipicamente una risorsa copiata a mano. In una
+directory di skill una directory con un `plugin.json` e' un plugin orfano, le altre sono skill
+orfane. `unmanaged: [skills/<name>]` protegge `<name>` in ogni directory di skill di ogni harness, e
+cosi' `rules/<name>` e `plugins/<name>`. Un `.md` nudo direttamente sotto
 `.claude/rules/` non e' un'orfana: `souk` non materializza mai quella forma, quindi e' per
 costruzione una rule del progetto e il tool non la guarda.
 `sync` **non la tocca**: la cancellazione di qualcosa che il tool non ha mai tracciato e' un'azione
@@ -1028,13 +1074,10 @@ La differenza fra orfana e unmanaged sta nel descrittore, e la fa il progetto in
 risorsa unmanaged e' dichiarata, quindi `--prune` la risparmia e `doctor` tace; un'orfana e' fuori
 da ogni dichiarazione, quindi `doctor` la segnala e `--prune` la cancella.
 
-`sync --check` ignora gli orfani: risponde a "descrittore, lock e albero committato sono coerenti?",
+`sync --check` ignora gli orfani: risponde a "descrittore, lock e albero sono coerenti?",
 non a "questo progetto e' in salute?". Quest'ultima e' la domanda di `doctor`, che gli orfani li
 segnala; chi vuole essere severo in CI mette entrambi i comandi.
 
-In CI non e' rimpiazzabile da `git diff --exit-code`: l'albero e' committato, quindi git vede le
-divergenze rispetto a HEAD ma non il caso principale, cioe' una risorsa dichiarata in `souk.yaml`
-e mai syncata e committata.
 
 ### Le due zone al sync
 
@@ -1297,8 +1340,8 @@ Diagnostica in tre categorie: **error** (exit 1), **warning**, **info**.
 
 | Check | Livello |
 |---|---|
-| Skill o plugin in `.claude/skills/` non presente nel descrittore (**orfana**) | warning |
-| Rule in `.claude/rules/` non presente nel descrittore (**orfana**) | warning |
+| Skill o plugin in una directory di skill degli harness della macchina non presente nel descrittore (**orfana**) | warning |
+| Rule in una directory di rule degli harness della macchina non presente nel descrittore (**orfana**) | warning |
 | Risorsa nel descrittore ma assente dal filesystem (manca `sync`) | error |
 | Digest della risorsa managed diverso dal lock (**alterata a mano**, anche se gia' committata) | warning |
 | Risorsa dichiarata `unmanaged:` che sul filesystem non c'e' | warning |
@@ -1308,7 +1351,8 @@ Diagnostica in tre categorie: **error** (exit 1), **warning**, **info**.
 | Blocco marcato assente dal `Taskfile.yaml` del progetto, o che non punta all'aggregatore | warning |
 | `souk.lock` non coerente con `souk.yaml` | error |
 | `souk.lock` non committato / assente | warning |
-| Skill o rule managed con lo stesso nome di una installata a livello utente in `~/.claude/` | warning |
+| Skill o rule managed con lo stesso nome di una installata a livello utente in una directory home degli harness della macchina | warning |
+| Risorsa saltata da un harness della macchina | info |
 
 `<resources_dir>/<name>/` non viene controllata affatto: appartiene al progetto.
 
@@ -1318,8 +1362,7 @@ intercetta con un messaggio che nomina i due bundle, leggendo le chiavi `tasks:`
 installati: e' un'analisi, e sta in `doctor`.
 
 Il check sulle risorse **orfane** intercetta lo sviluppatore che copia una skill a mano invece di
-aggiungerla al descrittore, cioe' il drift che il tool esiste per prevenire e che git non intercetta
-da solo, perche' anche le risorse managed sono commit legittimi. Resta un warning e non un errore
+aggiungerla al descrittore, cioe' il drift che il tool esiste per prevenire. Resta un warning e non un errore
 perche' sperimentare in locale con una skill non ancora pubblicata e' legittimo, ed essendo `sync`
 scoped al lock quella skill sopravvive ai sync. Fix suggeriti in output:
 
@@ -1344,12 +1387,13 @@ unico".
 Le tre strade sono simmetriche e coprono tutti i casi: una risorsa arriva da un registry, oppure e'
 del progetto e lo dice, oppure `souk` la segnala finche' qualcuno decide quale delle due.
 
-Il check sullo **shadowing** e' l'unica volta in cui `souk` guarda dentro `~/.claude/`, e lo fa in
-sola lettura: Claude Code carica le risorse di utente e progetto insieme, quindi due omonime
-producono un comportamento che dipende dalla macchina e che dal progetto e' invisibile. `souk` non
-puo' fare niente per risolverlo - `~/.claude/` non e' suo (sezione 1) - quindi resta un warning che
-nomina entrambi i path e suggerisce `as` (sezione 3) come rinomina lato progetto. Assenza di
-`~/.claude/` o permessi mancanti: il check si salta in silenzio, non e' un errore.
+Il check sullo **shadowing** e' l'unica volta in cui `souk` guarda nella home dell'utente - le
+directory home degli harness della macchina (sezione 2) - e lo fa in sola lettura: un harness carica
+le risorse di utente e progetto insieme, quindi due omonime producono un comportamento che dipende
+dalla macchina e che dal progetto e' invisibile. `souk` non puo' fare niente per risolverlo - la
+home non e' sua (sezione 1) - quindi resta un warning che nomina entrambi i path e suggerisce `as`
+(sezione 3) come rinomina lato progetto. Directory assenti o permessi mancanti: il check si salta in
+silenzio, non e' un errore.
 
 ### Validita' degli artefatti
 
@@ -1374,9 +1418,9 @@ script fuori da `scripts/`, `bin/` e dai path che il `plugin.json` nomina resta 
 
 | Check | Livello |
 |---|---|
-| Risorsa `commit: false` ancora tracciata da git (il commit successivo la porta comunque) | warning |
+| Risorsa non committata ancora tracciata da git (il commit successivo la porta comunque): il messaggio stampa il comando `git rm -r --cached <path>` | warning |
 | Risorsa committata elencata nel blocco souk di `.gitignore` (git non la vede) | warning |
-| `.claude/` non coperto da `-text` in `.gitattributes` mentre la config di git puo' convertire i newline (fa divergere ogni `digest`, sezione 6) | warning |
+| Una directory che `souk` scrive su questa macchina non coperta da `-text` in `.gitattributes` mentre la config di git puo' convertire i newline (fa divergere ogni `digest`, sezione 6) | warning |
 | `core.filemode=false` mentre una risorsa managed contiene un file eseguibile (fa divergere il `digest` a ogni checkout, sezione 6) | warning |
 | Registry non raggiungibile - **ogni** alias di `registries:`, non solo quelli che una entry nomina | warning |
 | Entry con un glob, o plugin, che ne' il registry ne' il lock risolvono ancora a dei nomi (**deferred**) | info |
@@ -1386,14 +1430,11 @@ dell'utente non e' meccanico come riscrivere il blocco di `.gitignore`, e su un 
 il bit di esecuzione la config e' corretta cosi' com'e'. Il warning nomina i file eseguibili
 coinvolti e suggerisce `git update-index --chmod=+x` su ognuno.
 
-Un `.claude/skills/` gitignored non e' un errore: tenere fuori da git le risorse managed e' quello
-che `commit: false` dichiara.
-
 `souk doctor --fix` risolve solo i check meccanici: riscrittura delle short-form in long-form
-(sezione 3), `git rm -r --cached` su una risorsa `commit: false` ancora tracciata (i file restano su
-disco), riscrittura del blocco souk di `.gitignore` quando elenca una risorsa committata, e aggiunta
-di `<skills_dir>/** -text` e `<rules_dir>/** -text` a
-`.gitattributes` (`.claude/** -text` quando entrambe sono ai valori di default).
+(sezione 3), `git rm -r --cached` su una risorsa non committata ancora tracciata (i file restano su
+disco; `sync` non tocca mai l'indice), riscrittura del blocco souk di `.gitignore` quando elenca una
+risorsa committata, e aggiunta a `.gitattributes` di `<dir>/** -text` per ogni directory che `souk`
+scrive su questa macchina (`.claude/** -text` per la coppia `.claude/skills` e `.claude/rules`).
 Non e' distruttiva, quindi `--fix` non richiede `--force`.
 
 ---
@@ -1447,15 +1488,14 @@ Non fa parte di questa specifica:
   affidabile; per un bundle il marcatore c'e' (`Taskfile.yaml`) ma nessuno lo cerca fuori dalla
   convenzione
 - **`souk bundles info`**: i bundle si descrivono con `souk bundles ls -a`
-- **Multi-target** (`targets: [claude, codex]`): materializzare le stesse risorse in piu'
-  destinazioni da un solo descrittore. `skills_dir`/`rules_dir` (sezione 3) coprono gia' il caso
-  "un target diverso da Claude Code", che e' il 90% del meccanismo, e per le skill non manca altro:
-  `SKILL.md` e' lo stesso formato ovunque, quindi un target e' solo un insieme di destinazioni.
-  Manca per le **rules**: Codex legge le istruzioni da `AGENTS.md`, non da una directory, quindi
-  supportarlo significa scrivere un blocco delimitato dentro un file dell'utente. E' in diretta
-  tensione con "`souk` scrive solo dentro le destinazioni managed" (sezione 2), che e' il motivo per
-  cui un clone e' completo senza lanciare niente. Qui le destinazioni restano una coppia sola per
-  descrittore, e le rules esistono solo per un target che le legge da una directory
+- **Rules e plugin per harness diversi da Claude Code**: le skill arrivano a ogni harness della
+  macchina (sezione 2), perche' `SKILL.md` e' lo stesso formato ovunque. Un plugin e' un plugin di
+  Claude Code, e solo Claude Code legge le rule da una directory: Codex e gli altri leggono le
+  istruzioni da `AGENTS.md`, e supportarli significherebbe scrivere un blocco delimitato dentro un
+  file di prosa dell'utente. Ogni altro harness le salta, e `sync` lo dice con una riga per risorsa
+  e harness (`skipped plugin polaris-quality for codex: codex does not load Claude Code plugins`,
+  `skipped rule commit-style for codex: codex does not load rules`); `doctor` la ripete come info.
+  Un harness `custom` con `rules:` riceve anche le rule
 - **Composizione di contenuto** (una risorsa generata concatenando il corpo di piu' skill). I preset
   compongono **dichiarazioni**; questa comporrebbe **file**, ed e' una feature di autoring che
   starebbe nel registry, non nel package manager. Se mai, va guardata insieme ai preset
@@ -1465,8 +1505,8 @@ Escluso e non in lista, con la motivazione:
 - **npm (o qualunque altro registry a pacchetti) come source**: introdurrebbe un secondo modello di
   versioning (semver, range, dist-tag) accanto alla ref git, che la sezione 3 rifiuta per intero
 - **Selettori per macchina** (installa questa rule solo su questo host): il descrittore e' committato
-  e condiviso, e `souk` e' scoped al progetto. Cio' che vale per una macchina sola sta in
-  `~/.claude/`, che `souk` non scrive
+  e condiviso, e dice cosa serve al progetto. L'unica scelta per macchina e' quali harness lo
+  ricevono, in `.souk/local.yaml`; `souk` non scrive nella home dell'utente
 - **Glob in `unmanaged:`**: la lista e' esattamente cio' che `--prune` risparmia, e un pattern
   farebbe dipendere la sopravvivenza di una directory da un match invece che da una riga scritta
   da qualcuno (sezione 3)
