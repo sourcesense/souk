@@ -4,6 +4,36 @@ Derived from git history between tags.
 
 ## Unreleased
 
+## 3.0.0
+
+souk writes skills for harnesses other than Claude Code, chosen per machine, and managed resources stay out of git. Decision: ADR-0015.
+
+### Breaking
+- `commit:` defaults to `false`: managed skills, plugins and rules are no longer committed unless `souk.yaml` says `commit: true`, at the top or on an entry. `sync` lists them in the `.gitignore` block; a fresh clone or a new worktree runs `souk sync` once.
+  - A project whose managed tree is already in git: `souk doctor` warns for each tracked resource and prints the `git rm -r --cached <path>` command; `doctor --fix` runs it. `sync` never touches the git index.
+  - CI: `souk sync --check` on a fresh checkout reports the resources not committed as missing. Gate with `souk sync --frozen` followed by a clean `git status`, or commit the resources.
+- `skills_dir` and `rules_dir` are removed from `souk.yaml` and `souk.schema.json`. A descriptor carrying them is refused with the equivalent `custom` harness to put in `.souk/local.yaml`.
+- `souk.lock` no longer records `skills_dir` / `rules_dir`. A 2.x lock is read, and the keys are dropped at the next write; digests are unchanged.
+
+### Added
+- Harnesses: `claude`, `codex`, `cursor`, `copilot`, `opencode`, `gemini`, `devin`, `amp`, and `custom` mappings with their own `skills:` and optional `rules:` directories. Each machine names its own in `.souk/local.yaml`, never committed; absent means `[claude]`.
+  - `sync` writes each skill into the fewest directories that cover the machine's harnesses (`.claude/skills`, `.agents/skills`, ...). Plugins and rules reach Claude Code only, plus rules for a `custom` harness with `rules:`; every skip is one `skipped ...` line.
+  - A `custom` harness's paths go into a marked block of `.git/info/exclude`.
+- `souk harnesses ls|add|rm`: list the machine's harnesses, their directories and what each skips; add or remove names in `.souk/local.yaml`. Neither `add` nor `rm` syncs. Completion offers the names.
+- `commit_harnesses:` in `souk.yaml`: the harnesses committed resources are written for, on every machine, `[claude]` when absent.
+
+### Changed
+- The `.gitignore` block lists each resource not committed in every directory any harness can read, plus `/.souk/local.yaml`. It depends on `souk.yaml` alone and is the same on every machine.
+- `doctor` checks divergence, orphans and shadowed resources in the directories of every harness on the machine, home directories included; each skipped resource is an info line. The `.gitattributes` `-text` patterns cover every directory souk writes on the machine.
+- `unmanaged:` protects a name in every skill or rule directory of every harness.
+- Discovery in a registry skips `.agents/`, `.cursor/`, `.github/skills/`, `.opencode/`, `.gemini/` and `.devin/`, as it skips `.claude/`.
+
+### Migrating from 2.x
+1. Run `souk sync`: it rewrites the `.gitignore` block and the lock.
+2. Run `souk doctor`; when it warns that git tracks managed resources, run `souk doctor --fix` (or the `git rm -r --cached` it prints) and commit. To keep committing them instead, add `commit: true` to `souk.yaml`.
+3. Replace `skills_dir` / `rules_dir` with a `custom` harness in `.souk/local.yaml`, as the error shows.
+4. In CI, run `souk sync --frozen` before anything that reads the resources.
+
 ## 2.1.0 - 2026-12-04
 
 ### Added

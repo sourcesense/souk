@@ -1,6 +1,5 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/sourcesense/souk/main/souk.schema.json
 version: 1
-commit: false
 
 registries:
   heideng: https://github.com/mogui/heideng
