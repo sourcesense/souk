@@ -93,12 +93,11 @@ func (l *Lock) managedResources(root string) []managed {
 	return out
 }
 
-// dirs are the project-relative directories the lock tracks a type under.
+// dirs are the project-relative directories the lock tracks a type under:
+// every one souk can write it into for any harness, since the lock is the same
+// on every machine.
 func (l *Lock) dirs(typ string) []string {
-	if typ == TypeRule {
-		return []string{l.RulesDir}
-	}
-	return []string{l.SkillsDir}
+	return atDirs(writableDirs(typ), l.SkillsDir, l.RulesDir)
 }
 
 // list is the tracked entries of that type; nil for a lock that is not there.
