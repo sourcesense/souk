@@ -1,5 +1,7 @@
 # Managed resources can opt out of the commit
 
+Superseded by [ADR-0015](0015-harnesses-are-chosen-per-machine-and-managed-resources-stay-out-of-git.md).
+
 Partially supersedes [ADR-0004](0004-managed-resources-are-committed.md). Managed resources stay
 committed by default, but a project can keep them out of git with `commit: false` at the top of the
 descriptor, and a single entry can override the project's choice with its own `commit:`. Two cases

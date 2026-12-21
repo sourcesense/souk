@@ -68,6 +68,11 @@ skills:
       resolved: 6f7f7831a625f040a8e06a0e7954826b87ce775a
       path: skills/engineering/implement
       digest: sha256:4b9f1f5a83c7b682cb0c63133c2cf060724f10926f64900ce1550c50fbdc5707
+    - name: implement-spec
+      source: github.com/mattpocock/skills
+      resolved: 6f7f7831a625f040a8e06a0e7954826b87ce775a
+      path: skills/engineering/implement-spec
+      digest: sha256:432fdc9105141e0b4740386ded97d9e475131fe5f26fd4b935325da952f09669
     - name: improve-codebase-architecture
       source: github.com/mattpocock/skills
       resolved: 6f7f7831a625f040a8e06a0e7954826b87ce775a

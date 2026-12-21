@@ -55,10 +55,18 @@ source, and it has no ref and no resolved revision. It is not where a project ke
 resources: that is `unmanaged`.
 _Avoid_: local registry, adopt, local resource, override
 
+### Harnesses
+
+**harness**:
+A coding-agent application that loads skills, rules and plugins from a project: Claude Code, Codex,
+Cursor, Copilot. Each machine chooses its own harnesses; the project does not. A resource a harness
+cannot load is skipped for that harness, and souk says so.
+_Avoid_: target, agent, client, tool
+
 ### File status
 
 **managed**:
-Materialised by `souk` and committed unless the project or the entry opts out, but not owned: `sync` overwrites it without confirmation.
+Materialised by `souk` and left out of git unless the project or the entry opts in, and not owned: `sync` overwrites it without confirmation.
 Deletable and rebuildable. Skills, plugins and rules.
 _Avoid_: generated, cache, installed, vendored
 

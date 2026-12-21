@@ -1,5 +1,7 @@
 # Managed resources are committed
 
+Superseded by [ADR-0015](0015-harnesses-are-chosen-per-machine-and-managed-resources-stay-out-of-git.md).
+
 The spec started out with skills and rules gitignored: the tool was the only channel, and a fresh
 clone or a new worktree was rebuilt with `souk sync`. In practice there is nobody to run that
 `sync`: worktrees are created by an agent or by `git` by hand, a `post-checkout` hook is not

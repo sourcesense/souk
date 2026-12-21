@@ -18,6 +18,7 @@ dist/
 /.claude/skills/grill-with-docs/
 /.claude/skills/grilling/
 /.claude/skills/handoff/
+/.claude/skills/implement-spec/
 /.claude/skills/implement/
 /.claude/skills/improve-codebase-architecture/
 /.claude/skills/maintain-verification-skill/
