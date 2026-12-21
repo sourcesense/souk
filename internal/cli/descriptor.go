@@ -97,7 +97,7 @@ type Descriptor struct {
 	// directory under `.claude/` is the project's own, so `sync --prune` spares
 	// it and `doctor` stops calling it an orphan.
 	Unmanaged []string
-	// Commit is the top-level `commit:`, true when absent: whether the managed
+	// Commit is the top-level `commit:`, false when absent: whether the managed
 	// resources are committed or listed in the `.gitignore` block.
 	Commit bool
 }
@@ -257,7 +257,7 @@ func parseDescriptor(b []byte, root string) (*Descriptor, error) {
 		RulesDir:     DefaultRulesDir,
 		ResourcesDir: DefaultResourcesDir,
 		Registries:   map[string]Registry{},
-		Commit:       true,
+		Commit:       false,
 	}
 	// The version gate runs first: an unknown version must say "update souk"
 	// rather than complain about keys this build happens not to know.

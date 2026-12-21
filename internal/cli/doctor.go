@@ -940,8 +940,9 @@ func (dc *doctorRun) fixable() []Diagnostic {
 	for _, res := range dc.uncommittedInIndex() {
 		dest := rel(dc.d.Root, dc.d.dest(res))
 		out = append(out, Diagnostic{Level: LevelWarning, Code: "uncommitted-resource-tracked", Resource: res.Name,
-			Message: fmt.Sprintf("%s %q has commit: false but git tracks %s, so the next commit still carries it\n"+
-				"         -> souk doctor --fix          (git rm --cached, the files stay on disk)", res.Type, res.Name, dest)})
+			Message: fmt.Sprintf("%s %q is not committed but git tracks %s, so the next commit still carries it\n"+
+				"         -> git rm -r --cached %s\n"+
+				"         -> souk doctor --fix          (runs it, the files stay on disk)", res.Type, res.Name, dest, dest)})
 	}
 	listed := gitignoreBlock(dc.d.Root)
 	for _, res := range dc.res {
@@ -993,7 +994,7 @@ func (dc *doctorRun) fix() error {
 	return nil
 }
 
-// uncommittedInIndex are the `commit: false` resources git still has in its
+// uncommittedInIndex are the resources not committed that git still has in its
 // index.
 func (dc *doctorRun) uncommittedInIndex() []Resource {
 	var out []Resource

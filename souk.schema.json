@@ -52,8 +52,8 @@
       "type": "array"
     },
     "commit": {
-      "default": true,
-      "description": "false keeps every managed resource out of git: sync lists their paths in a managed block in .gitignore",
+      "default": false,
+      "description": "true commits every managed resource; by default sync lists their paths in a managed block in .gitignore. Bundles are always committed",
       "type": "boolean"
     },
     "plugins": {
