@@ -65,6 +65,8 @@ func TestTheModelRejectsWhatTheSchemaForbids(t *testing.T) {
 		"retired skills_dir key": minimal + "skills_dir: .agents/skills\n",
 		"retired rules_dir key":  minimal + "rules_dir: .agents/rules\n",
 		"wrong version":          "version: 2\n",
+		"custom commit harness":  minimal + "commit_harnesses: [custom]\n",
+		"unknown commit harness": minimal + "commit_harnesses: [kiro]\n",
 		"short-form entry":       minimal + "rules:\n  - golang\n",
 		"as on a plugin entry":   minimal + "plugins:\n  - source: default\n    include: [plugins/q]\n    as: q\n",
 	}
@@ -91,5 +93,19 @@ func TestSchemaDocumentsCommitFalseByDefault(t *testing.T) {
 	commit, _ := schemaProperties(t)["commit"].(map[string]any)
 	if commit["default"] != false {
 		t.Fatalf("commit default = %v, want false", commit["default"])
+	}
+}
+
+// commit_harnesses takes the names of the harness table, and the schema lists
+// exactly those.
+func TestSchemaListsTheHarnessTableForCommitHarnesses(t *testing.T) {
+	ch, _ := schemaProperties(t)["commit_harnesses"].(map[string]any)
+	enum, _ := ch["items"].(map[string]any)["enum"].([]any)
+	var got []string
+	for _, v := range enum {
+		got = append(got, v.(string))
+	}
+	if !slices.Equal(got, harnessNames()) {
+		t.Fatalf("schema commit_harnesses = %v, table = %v", got, harnessNames())
 	}
 }
