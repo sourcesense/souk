@@ -83,3 +83,11 @@ func TestSchemaCarriesTheBundleAsRule(t *testing.T) {
 		t.Errorf("as pattern = %v, name pattern = %v", as["pattern"], name["pattern"])
 	}
 }
+
+// Managed resources stay out of git unless the descriptor says `commit: true`.
+func TestSchemaDocumentsCommitFalseByDefault(t *testing.T) {
+	commit, _ := schemaProperties(t)["commit"].(map[string]any)
+	if commit["default"] != false {
+		t.Fatalf("commit default = %v, want false", commit["default"])
+	}
+}

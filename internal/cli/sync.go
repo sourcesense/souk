@@ -83,7 +83,7 @@ type syncer struct {
 	// whether the marked block and `.souk/bundles` are installed or taken back.
 	bundles bool
 	// ignored is what the `.gitignore` block lists: the managed resources
-	// declared with `commit: false`.
+	// not committed.
 	ignored []string
 	deletes []managed
 
