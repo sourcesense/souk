@@ -56,6 +56,27 @@
       "description": "true commits every managed resource; by default sync lists their paths in a managed block in .gitignore. Bundles are always committed",
       "type": "boolean"
     },
+    "commit_harnesses": {
+      "default": [
+        "claude"
+      ],
+      "description": "the harnesses a committed resource is written for on every machine, whatever its own harnesses; its copies in their directories stay out of the .gitignore block",
+      "items": {
+        "enum": [
+          "claude",
+          "codex",
+          "cursor",
+          "copilot",
+          "opencode",
+          "gemini",
+          "devin",
+          "amp"
+        ],
+        "type": "string"
+      },
+      "type": "array",
+      "uniqueItems": true
+    },
     "plugins": {
       "items": {
         "additionalProperties": false,

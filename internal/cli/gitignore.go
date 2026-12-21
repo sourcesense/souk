@@ -15,26 +15,38 @@ const GitignoreName = ".gitignore"
 // excludeName is how `.git/info/exclude` is named in a plan and a message.
 const excludeName = ".git/info/exclude"
 
-// ignored is the exact path of every managed resource not committed, as a
+// ignored is the exact path of every managed resource not committed, and of
+// every committed one outside the directories covering commit_harnesses, as a
 // root-anchored `.gitignore` pattern, plus the machine's own `.souk/local.yaml`,
 // sorted so the block is stable. It depends on the descriptor alone, never on
 // the machine's harnesses.
 func ignored(d *Descriptor, resources []Resource) []string {
 	out := []string{"/" + LocalName}
 	for _, r := range resources {
-		if !r.Commit {
-			out = append(out, ignorePatterns(d, r)...)
-		}
+		out = append(out, ignorePatterns(d, r)...)
 	}
 	slices.Sort(out)
 	return out
 }
 
 // ignorePatterns are the lines of the managed block that name one resource:
-// one per directory souk can write it into for any harness.
+// one per directory souk can write it into for any harness, except those
+// covering commit_harnesses when it is committed.
 func ignorePatterns(d *Descriptor, r Resource) []string {
 	var out []string
 	for _, dir := range writableDirs(r.Type) {
+		if !r.Commit || !slices.Contains(typeDirs(r.Type, d.CommitHarnesses), dir) {
+			out = append(out, "/"+path.Join(dir, r.Name)+"/")
+		}
+	}
+	return out
+}
+
+// committedPatterns name a committed resource's paths in the directories
+// covering commit_harnesses: the ones the managed block must never list.
+func committedPatterns(d *Descriptor, r Resource) []string {
+	var out []string
+	for _, dir := range typeDirs(r.Type, d.CommitHarnesses) {
 		out = append(out, "/"+path.Join(dir, r.Name)+"/")
 	}
 	return out

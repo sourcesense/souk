@@ -38,7 +38,7 @@ const aliasPlaceholder = "<alias>"
 // The key sets are the model: validation rejects everything outside them and
 // souk.schema.json is generated from the very same lists (schema.go).
 var (
-	descriptorKeys = []string{"version", "resources_dir", "registries", "skills", "plugins", "rules", "bundles", "unmanaged", "commit"}
+	descriptorKeys = []string{"version", "resources_dir", "registries", "skills", "plugins", "rules", "bundles", "unmanaged", "commit", "commit_harnesses"}
 	entryKeys      = []string{"source", "ref", "include", "exclude", "as", "commit"}
 	// pluginEntryKeys are the keys of a `plugins:` entry: a skill entry's
 	// without `as`, because a plugin's directory is the prefix Claude Code
@@ -98,6 +98,9 @@ type Descriptor struct {
 	// Commit is the top-level `commit:`, false when absent: whether the managed
 	// resources are committed or listed in the `.gitignore` block.
 	Commit bool
+	// CommitHarnesses is the top-level `commit_harnesses:`, `[claude]` when
+	// absent: the harnesses a committed resource is written for on every machine.
+	CommitHarnesses []harness
 	// Harnesses are this machine's, from `.souk/local.yaml`: not part of
 	// souk.yaml, and never of the lock.
 	Harnesses []harness
@@ -253,10 +256,11 @@ func parseDescriptor(b []byte, root string) (*Descriptor, error) {
 	}
 
 	d := &Descriptor{
-		Root:         root,
-		ResourcesDir: DefaultResourcesDir,
-		Registries:   map[string]Registry{},
-		Commit:       false,
+		Root:            root,
+		ResourcesDir:    DefaultResourcesDir,
+		Registries:      map[string]Registry{},
+		Commit:          false,
+		CommitHarnesses: defaultHarnesses(),
 	}
 	// The version gate runs first: an unknown version must say "update souk"
 	// rather than complain about keys this build happens not to know.
@@ -303,6 +307,8 @@ func parseDescriptor(b []byte, root string) (*Descriptor, error) {
 			if err = val.Decode(&d.Commit); err != nil {
 				err = errf(ExitConfig, "invalid-descriptor", "%s:%d: commit must be true or false", DescriptorName, val.Line)
 			}
+		case "commit_harnesses":
+			d.CommitHarnesses, err = decodeCommitHarnesses(val)
 		default:
 			if why, retired := retiredKeys[key]; retired {
 				err = errf(ExitConfig, "retired-key", "%s:%d: %q is no longer a souk key: %s",
@@ -320,6 +326,32 @@ func parseDescriptor(b []byte, root string) (*Descriptor, error) {
 		return nil, err
 	}
 	return d, nil
+}
+
+// decodeCommitHarnesses reads `commit_harnesses:`: a list of names from the
+// harness table, never a custom harness.
+func decodeCommitHarnesses(val *yaml.Node) ([]harness, error) {
+	bad := func(n *yaml.Node) error {
+		return errf(ExitConfig, "invalid-descriptor", "%s:%d: commit_harnesses must list harnesses of the table: %s",
+			DescriptorName, n.Line, strings.Join(harnessNames(), ", "))
+	}
+	if val.Kind != yaml.SequenceNode {
+		return nil, bad(val)
+	}
+	var out []harness
+	for _, n := range val.Content {
+		h, ok := lookupHarness(n.Value)
+		if n.Kind != yaml.ScalarNode || !ok {
+			return nil, bad(n)
+		}
+		if !slices.ContainsFunc(out, func(o harness) bool { return o.name == h.name }) {
+			out = append(out, h)
+		}
+	}
+	if len(out) == 0 {
+		return defaultHarnesses(), nil
+	}
+	return out, nil
 }
 
 // refuseManagedDirs refuses the souk 2.x `skills_dir` / `rules_dir`, showing

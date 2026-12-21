@@ -959,7 +959,7 @@ func (dc *doctorRun) fixable() []Diagnostic {
 			continue
 		}
 		var hit []string
-		for _, p := range ignorePatterns(dc.d, res) {
+		for _, p := range committedPatterns(dc.d, res) {
 			if listed[p] {
 				hit = append(hit, p)
 			}

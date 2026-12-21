@@ -802,8 +802,16 @@ func (d *Descriptor) dests(res Resource) []string {
 	if res.Type == TypeBundle {
 		return []string{filepath.Join(d.Root, filepath.FromSlash(BundlesDir), "includes", "Taskfile."+res.Name+".yaml")}
 	}
+	dirs := d.dirs(res.Type)
+	if res.Commit {
+		for _, dir := range typeDirs(res.Type, d.CommitHarnesses) {
+			if !slices.Contains(dirs, dir) {
+				dirs = append(dirs, dir)
+			}
+		}
+	}
 	var out []string
-	for _, dir := range d.dirs(res.Type) {
+	for _, dir := range dirs {
 		out = append(out, filepath.Join(d.Root, filepath.FromSlash(dir), res.Name))
 	}
 	return out
