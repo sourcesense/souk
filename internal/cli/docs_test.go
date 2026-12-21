@@ -83,6 +83,7 @@ func TestDocsDescribeBundles(t *testing.T) {
 		// P3: the verbs.
 		{"../../docs/commands.md", []string{
 			"souk bundles ls", "souk bundles ls -a", "souk bundles add", "souk bundles rm",
+			"souk harnesses ls", "souk harnesses add", "souk harnesses rm",
 		}},
 		// P4: zero to a `task -l` that lists a bundle's tasks.
 		{"../../docs/getting-started.md", []string{
