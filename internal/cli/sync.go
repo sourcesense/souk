@@ -87,7 +87,12 @@ type syncer struct {
 	// ignored is what the `.gitignore` block lists: the managed resources
 	// not committed.
 	ignored []string
-	deletes []managed
+	// exclude is the clone's `.git/info/exclude`, empty outside a git
+	// repository, and excluded what its block lists: the destinations of the
+	// machine's custom harnesses, which no other clone shares.
+	exclude  string
+	excluded []string
+	deletes  []managed
 
 	// Restoring a resource is the only step that may need the network, so a
 	// failure there is collected rather than raised: the sync ends naming every
@@ -171,10 +176,13 @@ func (s *syncer) run() error {
 		return err
 	}
 	s.ignored = ignored(s.d, resources)
+	exclude, prefix := excludeFile(s.d.Root)
+	if exclude != "" {
+		s.exclude, s.excluded = exclude, excludedPaths(s.d, resources, prefix)
+	}
 	// Step 2: the new lock is a pure function of the descriptor - nothing is
 	// carried over from the previous one, which is only read.
-	lock := &Lock{Version: LockVersion, GeneratedBy: "souk " + Version,
-		SkillsDir: s.d.SkillsDir, RulesDir: s.d.RulesDir}
+	lock := &Lock{Version: LockVersion, GeneratedBy: "souk " + Version}
 	for _, res := range resources {
 		for _, h := range s.d.Harnesses {
 			if why := skipReason(res.Type, h); why != "" {
@@ -235,14 +243,13 @@ func (s *syncer) run() error {
 		return err
 	}
 
-	// Step 3: what the previous lock tracked and the new one does not, wherever
-	// it used to live - a changed skills_dir moves a resource the same way a
-	// removed line deletes it.
-	s.deletes = obsolete(s.prev, lock, s.d.Root, s.d.unmanagedDests())
+	// Step 3: what the previous lock tracked and the new one does not, in every
+	// directory souk could have written it into.
+	s.deletes = obsolete(s.prev, lock, s.d)
 	// Deleting what the tool never tracked is an explicit action, never a
 	// consequence of a plain sync.
 	if s.mode.prune {
-		s.deletes = append(s.deletes, orphans(s.d, lockDests(s.d.Root, s.prev, lock))...)
+		s.deletes = append(s.deletes, orphans(s.d, lockDests(s.d, s.prev, lock))...)
 	}
 	for _, m := range s.deletes {
 		s.rows = append(s.rows, SyncRow{m.name, m.typ, ActionDeleted})
@@ -306,6 +313,16 @@ func (s *syncer) generated(bundles []Resource) error {
 	if action != ActionUnchanged {
 		s.rows = append(s.rows, SyncRow{GitignoreName, typeBlock, action})
 	}
+	if s.exclude == "" {
+		return nil
+	}
+	_, action, err = blockFilePlan(s.exclude, excludeName, s.excluded)
+	if err != nil {
+		return err
+	}
+	if action != ActionUnchanged {
+		s.rows = append(s.rows, SyncRow{excludeName, typeBlock, action})
+	}
 	return nil
 }
 
@@ -338,21 +355,28 @@ func (s *syncer) apply() error {
 	if err := syncBlock(s.d.Root, s.bundles); err != nil {
 		return err
 	}
-	return syncGitignore(s.d.Root, s.ignored)
+	if err := syncGitignore(s.d.Root, s.ignored); err != nil {
+		return err
+	}
+	if s.exclude == "" {
+		return nil
+	}
+	return syncBlockFile(s.exclude, excludeName, s.excluded)
 }
 
 // obsolete is the deletion set: what the previous lock tracked at a destination
 // the new lock does not occupy, one entry per resource with every such copy.
 // A missing previous lock tracks nothing, so nothing is deleted - removing an
 // orphan is the job of --prune. What the project declared its own is never one.
-func obsolete(prev, next *Lock, root string, own map[string]bool) []managed {
+func obsolete(prev, next *Lock, d *Descriptor) []managed {
+	own := d.unmanagedDests()
 	keep := map[string]bool{}
-	for _, m := range next.managedResources(root) {
+	for _, m := range next.managedResources(d) {
 		keep[m.dest] = true
 	}
 	var out []managed
 	at := map[string]int{}
-	for _, m := range prev.managedResources(root) {
+	for _, m := range prev.managedResources(d) {
 		if keep[m.dest] || own[m.dest] {
 			continue
 		}
@@ -767,7 +791,7 @@ func (d *Descriptor) treeRoot(res Resource, dest string) string {
 // this machine, for its harnesses. A bundle has none: its tree lives under
 // BundlesDir.
 func (d *Descriptor) dirs(typ string) []string {
-	return atDirs(typeDirs(typ, d.Harnesses), d.SkillsDir, d.RulesDir)
+	return typeDirs(typ, d.Harnesses)
 }
 
 // dests are where a resource is materialised: a directory for a skill or a

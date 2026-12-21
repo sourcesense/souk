@@ -216,7 +216,7 @@ func (dc *doctorRun) orphans() []managed { return projectOrphans(dc.d, dc.lock, 
 // projectOrphans are the resources under the managed destinations that neither
 // the resources nor the lock, when there is one, account for.
 func projectOrphans(d *Descriptor, lock *Lock, resources []Resource) []managed {
-	known := lockDests(d.Root, lock)
+	known := lockDests(d, lock)
 	for _, res := range resources {
 		for _, dest := range d.dests(res) {
 			known[dest] = true
@@ -405,12 +405,6 @@ func (dc *doctorRun) lockState() {
 // registry and the tree, which have their own checks.
 func lockIncoherence(d *Descriptor, lock *Lock, res []Resource) []string {
 	var out []string
-	if lock.SkillsDir != d.SkillsDir {
-		out = append(out, "skills_dir "+lock.SkillsDir+" -> "+d.SkillsDir)
-	}
-	if lock.RulesDir != d.RulesDir {
-		out = append(out, "rules_dir "+lock.RulesDir+" -> "+d.RulesDir)
-	}
 	want := map[string][]LockEntry{}
 	for _, r := range res {
 		want[r.Type] = append(want[r.Type], LockEntry{Name: r.Name, Source: lockSource(r.Source), Path: r.Path})

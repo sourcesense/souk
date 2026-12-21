@@ -97,9 +97,20 @@ func loadHarnesses(root string) ([]harness, error) {
 				LocalName, val.Line, strings.Join(harnessNames(), ", "))
 		}
 		for _, n := range val.Content {
+			if n.Kind == yaml.MappingNode {
+				h, err := customHarness(n)
+				if err != nil {
+					return nil, err
+				}
+				if slices.ContainsFunc(out, func(o harness) bool { return o.name == h.name }) {
+					return nil, errf(ExitConfig, "invalid-local", "%s:%d: harness %q is declared twice", LocalName, n.Line, h.name)
+				}
+				out = append(out, h)
+				continue
+			}
 			h, ok := lookupHarness(n.Value)
 			if n.Kind != yaml.ScalarNode || !ok {
-				return nil, errf(ExitConfig, "unknown-harness", "%s:%d: unknown harness %q; valid names are %s",
+				return nil, errf(ExitConfig, "unknown-harness", "%s:%d: unknown harness %q; valid names are %s, or a custom mapping with name, skills and rules",
 					LocalName, n.Line, n.Value, strings.Join(harnessNames(), ", "))
 			}
 			if !slices.ContainsFunc(out, func(o harness) bool { return o.name == h.name }) {
@@ -111,6 +122,41 @@ func loadHarnesses(root string) ([]harness, error) {
 		return defaultHarnesses(), nil
 	}
 	return out, nil
+}
+
+// customHarness reads a `{name, skills, rules}` mapping of `.souk/local.yaml`:
+// a harness that names its own directories. Its name may not be one of the
+// table's, and without `rules` it loads none.
+func customHarness(n *yaml.Node) (harness, error) {
+	var h harness
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		key, val := n.Content[i], n.Content[i+1]
+		var err error
+		switch key.Value {
+		case "name":
+			h.name = val.Value
+			if _, table := lookupHarness(h.name); table || val.Kind != yaml.ScalarNode || !resourceName.MatchString(h.name) {
+				err = errf(ExitConfig, "invalid-local", "%s:%d: a custom harness needs a name of its own, not one of %s",
+					LocalName, val.Line, strings.Join(harnessNames(), ", "))
+			}
+		case "skills":
+			var dir string
+			dir, err = managedDir(LocalName, key.Value, val)
+			h.skills = []string{dir}
+		case "rules":
+			h.rules, err = managedDir(LocalName, key.Value, val)
+		default:
+			err = errf(ExitConfig, "unknown-key", "%s:%d: unknown key %q in a custom harness; allowed keys are name, skills, rules",
+				LocalName, key.Line, key.Value)
+		}
+		if err != nil {
+			return harness{}, err
+		}
+	}
+	if h.name == "" || len(h.skills) == 0 {
+		return harness{}, errf(ExitConfig, "invalid-local", "%s:%d: a custom harness needs name and skills", LocalName, n.Line)
+	}
+	return h, nil
 }
 
 // coveringDirs is the fewest skill directories such that every harness reads
@@ -227,18 +273,13 @@ func skipReason(typ string, h harness) string {
 	return ""
 }
 
-// atDirs puts the table's `.claude/skills` and `.claude/rules` at the
-// descriptor's `skills_dir` and `rules_dir`.
-func atDirs(dirs []string, skills, rules string) []string {
+// customDirs are the directories this machine writes a type into that no
+// harness of the table reads: those of its custom harnesses, which go into
+// `.git/info/exclude` rather than `.gitignore`.
+func (d *Descriptor) customDirs(typ string) []string {
 	var out []string
-	for _, dir := range dirs {
-		switch dir {
-		case DefaultSkillsDir:
-			dir = skills
-		case DefaultRulesDir:
-			dir = rules
-		}
-		if !slices.Contains(out, dir) {
+	for _, dir := range typeDirs(typ, d.Harnesses) {
+		if !slices.Contains(writableDirs(typ), dir) {
 			out = append(out, dir)
 		}
 	}

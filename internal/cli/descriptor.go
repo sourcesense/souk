@@ -38,7 +38,7 @@ const aliasPlaceholder = "<alias>"
 // The key sets are the model: validation rejects everything outside them and
 // souk.schema.json is generated from the very same lists (schema.go).
 var (
-	descriptorKeys = []string{"version", "skills_dir", "rules_dir", "resources_dir", "registries", "skills", "plugins", "rules", "bundles", "unmanaged", "commit"}
+	descriptorKeys = []string{"version", "resources_dir", "registries", "skills", "plugins", "rules", "bundles", "unmanaged", "commit"}
 	entryKeys      = []string{"source", "ref", "include", "exclude", "as", "commit"}
 	// pluginEntryKeys are the keys of a `plugins:` entry: a skill entry's
 	// without `as`, because a plugin's directory is the prefix Claude Code
@@ -83,8 +83,6 @@ var unmanagedRef = regexp.MustCompile(`^(skills|plugins|rules)/[A-Za-z0-9][A-Za-
 // Descriptor is souk.yaml after parsing and validation.
 type Descriptor struct {
 	Root         string
-	SkillsDir    string
-	RulesDir     string
 	ResourcesDir string
 	Registries   map[string]Registry
 	Skills       []Entry
@@ -256,8 +254,6 @@ func parseDescriptor(b []byte, root string) (*Descriptor, error) {
 
 	d := &Descriptor{
 		Root:         root,
-		SkillsDir:    DefaultSkillsDir,
-		RulesDir:     DefaultRulesDir,
 		ResourcesDir: DefaultResourcesDir,
 		Registries:   map[string]Registry{},
 		Commit:       false,
@@ -276,6 +272,9 @@ func parseDescriptor(b []byte, root string) (*Descriptor, error) {
 		}
 	}
 
+	if err := refuseManagedDirs(pairs); err != nil {
+		return nil, err
+	}
 	seenKeys := map[string]bool{}
 	for _, p := range pairs {
 		key, val := p.key.Value, p.val
@@ -286,12 +285,8 @@ func parseDescriptor(b []byte, root string) (*Descriptor, error) {
 		seenKeys[key] = true
 		switch key {
 		case "version":
-		case "skills_dir":
-			d.SkillsDir, err = managedDir(key, val)
-		case "rules_dir":
-			d.RulesDir, err = managedDir(key, val)
 		case "resources_dir":
-			d.ResourcesDir, err = managedDir(key, val)
+			d.ResourcesDir, err = managedDir(DescriptorName, key, val)
 		case "registries":
 			d.Registries, err = decodeRegistries(val, DescriptorName, false)
 		case "skills":
@@ -325,6 +320,29 @@ func parseDescriptor(b []byte, root string) (*Descriptor, error) {
 		return nil, err
 	}
 	return d, nil
+}
+
+// refuseManagedDirs refuses the souk 2.x `skills_dir` / `rules_dir`, showing
+// the custom harness of `.souk/local.yaml` that writes where they did.
+func refuseManagedDirs(pairs []nodePair) error {
+	dirs := map[string]string{"skills_dir": DefaultSkillsDir, "rules_dir": DefaultRulesDir}
+	line := 0
+	for _, p := range pairs {
+		if _, ok := dirs[p.key.Value]; !ok {
+			continue
+		}
+		if line == 0 {
+			line = p.key.Line
+		}
+		dirs[p.key.Value] = p.val.Value
+	}
+	if line == 0 {
+		return nil
+	}
+	return errf(ExitConfig, "retired-key",
+		"%s:%d: skills_dir and rules_dir are no longer souk keys: each machine names its harnesses in %s. "+
+			"Remove them and put this in %s:\n\nharnesses:\n  - name: custom\n    skills: %s\n    rules: %s",
+		DescriptorName, line, LocalName, LocalName, dirs["skills_dir"], dirs["rules_dir"])
 }
 
 type nodePair struct{ key, val *yaml.Node }
@@ -410,24 +428,24 @@ func decodeRegistries(n *yaml.Node, file string, preset bool) (map[string]Regist
 	return out, nil
 }
 
-// managedDir validates skills_dir / rules_dir: relative to the project root and
-// never escaping it.
-func managedDir(key string, n *yaml.Node) (string, error) {
+// managedDir validates a directory souk writes into, declared in file:
+// relative to the project root and never escaping it.
+func managedDir(file, key string, n *yaml.Node) (string, error) {
 	var v string
 	if err := n.Decode(&v); err != nil || v == "" {
 		return "", errf(ExitConfig, "invalid-managed-dir",
-			"%s:%d: %s must be a non-empty path relative to the project root", DescriptorName, n.Line, key)
+			"%s:%d: %s must be a non-empty path relative to the project root", file, n.Line, key)
 	}
 	s := filepath.ToSlash(v)
 	if filepath.IsAbs(v) || strings.HasPrefix(s, "/") {
 		return "", errf(ExitConfig, "invalid-managed-dir",
 			"%s:%d: %s %q is absolute; it must be relative to the project root",
-			DescriptorName, n.Line, key, v)
+			file, n.Line, key, v)
 	}
 	c := path.Clean(s)
 	if c == ".." || strings.HasPrefix(c, "../") {
 		return "", errf(ExitConfig, "invalid-managed-dir",
-			"%s:%d: %s %q escapes the project root", DescriptorName, n.Line, key, v)
+			"%s:%d: %s %q escapes the project root", file, n.Line, key, v)
 	}
 	return c, nil
 }
@@ -487,7 +505,7 @@ func (d *Descriptor) unmanagedDests() map[string]bool {
 	out := make(map[string]bool, len(d.Unmanaged))
 	for _, ref := range d.Unmanaged {
 		typ, name := unmanagedType(ref)
-		for _, dir := range atDirs(writableDirs(namespace(typ)), d.SkillsDir, d.RulesDir) {
+		for _, dir := range append(writableDirs(namespace(typ)), d.customDirs(namespace(typ))...) {
 			out[filepath.Join(d.Root, filepath.FromSlash(dir), name)] = true
 		}
 	}
@@ -763,7 +781,7 @@ func (d *Descriptor) ResourcesWith(exp expander) ([]Resource, error) {
 				if prev.Type != r.Type {
 					return nil, errf(ExitConfig, "name-collision",
 						"%s %s %s and %s %s %s would both be installed at %s/%s; a plugin and a skill share that directory, so drop one of the two",
-						prev.Type, prev.Source, prev.Path, r.Type, r.Source, r.Path, d.SkillsDir, r.Name)
+						prev.Type, prev.Source, prev.Path, r.Type, r.Source, r.Path, DefaultSkillsDir, r.Name)
 				}
 				// Two entries selecting one and the same registry resource are
 				// still two names for one destination, so still exit 2 - but
