@@ -17,16 +17,21 @@ func ignored(d *Descriptor, resources []Resource) []string {
 	var out []string
 	for _, r := range resources {
 		if !r.Commit {
-			out = append(out, ignorePattern(d, r))
+			out = append(out, ignorePatterns(d, r)...)
 		}
 	}
 	slices.Sort(out)
 	return out
 }
 
-// ignorePattern is the line of the managed block that names one resource.
-func ignorePattern(d *Descriptor, r Resource) string {
-	return "/" + rel(d.Root, d.dest(r)) + "/"
+// ignorePatterns are the lines of the managed block that name one resource,
+// one per destination.
+func ignorePatterns(d *Descriptor, r Resource) []string {
+	var out []string
+	for _, dest := range d.dests(r) {
+		out = append(out, "/"+rel(d.Root, dest)+"/")
+	}
+	return out
 }
 
 // gitignorePlan is what `.gitignore` should become: the block between the

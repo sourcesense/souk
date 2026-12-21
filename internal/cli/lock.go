@@ -75,17 +75,13 @@ func (l *Lock) managedResources(root string) []managed {
 		return nil
 	}
 	var out []managed
-	for _, e := range l.Skills {
-		out = append(out, managed{name: e.Name, typ: TypeSkill,
-			dest: filepath.Join(root, filepath.FromSlash(l.SkillsDir), e.Name)})
-	}
-	for _, e := range l.Plugins {
-		out = append(out, managed{name: e.Name, typ: TypePlugin,
-			dest: filepath.Join(root, filepath.FromSlash(l.SkillsDir), e.Name)})
-	}
-	for _, e := range l.Rules {
-		out = append(out, managed{name: e.Name, typ: TypeRule,
-			dest: filepath.Join(root, filepath.FromSlash(l.RulesDir), e.Name)})
+	for _, typ := range []string{TypeSkill, TypePlugin, TypeRule} {
+		for _, e := range l.list(typ) {
+			for _, dir := range l.dirs(typ) {
+				out = append(out, managed{name: e.Name, typ: typ,
+					dest: filepath.Join(root, filepath.FromSlash(dir), e.Name)})
+			}
+		}
 	}
 	// A bundle occupies two trees, both under `.souk/bundles`, and nothing
 	// under the resources directory: what the project owns is never deleted
@@ -95,6 +91,14 @@ func (l *Lock) managedResources(root string) []managed {
 		out = append(out, managed{name: e.Name, typ: TypeBundle, dest: dest, also: also})
 	}
 	return out
+}
+
+// dirs are the project-relative directories the lock tracks a type under.
+func (l *Lock) dirs(typ string) []string {
+	if typ == TypeRule {
+		return []string{l.RulesDir}
+	}
+	return []string{l.SkillsDir}
 }
 
 // list is the tracked entries of that type; nil for a lock that is not there.

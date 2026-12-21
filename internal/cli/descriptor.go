@@ -481,11 +481,9 @@ func (d *Descriptor) unmanagedDests() map[string]bool {
 	out := make(map[string]bool, len(d.Unmanaged))
 	for _, ref := range d.Unmanaged {
 		typ, name := unmanagedType(ref)
-		dir := d.SkillsDir
-		if typ == TypeRule {
-			dir = d.RulesDir
+		for _, dir := range d.dirs(typ) {
+			out[filepath.Join(d.Root, filepath.FromSlash(dir), name)] = true
 		}
-		out[filepath.Join(d.Root, filepath.FromSlash(dir), name)] = true
 	}
 	return out
 }

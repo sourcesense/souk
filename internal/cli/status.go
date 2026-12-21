@@ -96,16 +96,14 @@ func (d *Descriptor) StatusRows(lock *Lock) ([]StatusRow, error) {
 
 // unmanagedState is the state column for a resource souk does not install:
 // there is no source to compare it against and no digest to drift from, so the
-// only question left is whether the directory the descriptor names is there.
+// only question left is whether a directory the descriptor names is there.
 func (d *Descriptor) unmanagedState(typ, name string) string {
-	dir := d.SkillsDir
-	if typ == TypeRule {
-		dir = d.RulesDir
+	for _, dir := range d.dirs(typ) {
+		if _, err := os.Stat(filepath.Join(d.Root, filepath.FromSlash(dir), name)); err == nil {
+			return StateUnmanaged
+		}
 	}
-	if _, err := os.Stat(filepath.Join(d.Root, filepath.FromSlash(dir), name)); err != nil {
-		return StateMissing
-	}
-	return StateUnmanaged
+	return StateMissing
 }
 
 // origin is `<ref>@<resolved abbreviato>` for a git source the lock pins, the
@@ -130,12 +128,16 @@ func origin(s Source, ref string, lock *Lock) string {
 // Without a lock entry there is nothing to compare against, so a present
 // destination is `ok`.
 func (d *Descriptor) state(res Resource, lock *Lock) string {
-	cur, err := readResource(d, res)
-	if err != nil {
-		return StateMissing
+	e, pinned := lock.entry(res.Type, res.Name)
+	state := StateOK
+	for _, dest := range d.dests(res) {
+		cur, err := readAt(d, res, dest)
+		if err != nil {
+			return StateMissing
+		}
+		if pinned && e.Digest != "" && e.Digest != cur.digest() {
+			state = StateDrifted
+		}
 	}
-	if e, ok := lock.entry(res.Type, res.Name); ok && e.Digest != "" && e.Digest != cur.digest() {
-		return StateDrifted
-	}
-	return StateOK
+	return state
 }
