@@ -140,3 +140,31 @@ func TestDoctorJSONCarriesTheCommitDiagnostics(t *testing.T) {
 		t.Fatalf("exit = %d, codes = %v", code, codes)
 	}
 }
+
+// A committed resource whose copy outside commit_harnesses is tracked by git
+// - a path the block ignores - is a warning too, and --fix untracks that copy
+// alone.
+func TestDoctorWarnsOnACommittedResourceTrackedOutsideCommitHarnesses(t *testing.T) {
+	fakeHome(t)
+	dir := localProject(t, localDefault+"commit: true\nskills:\n  - source: default\n    include: [skills/alpha]\n", map[string]string{
+		"local-registry/skills/alpha/SKILL.md": describedSkill,
+	})
+	writeLocal(t, dir, "harnesses: [claude, codex]\n")
+	syncOK(t, dir)
+	gitInit(t, dir)
+	gitCommitAll(t, dir)
+	code, out := doctor(t, dir)
+	if code != ExitOK || !strings.Contains(out, "git rm -r --cached .agents/skills/alpha") ||
+		strings.Contains(out, "--cached .claude/skills/alpha") {
+		t.Fatalf("exit = %d:\n%s", code, out)
+	}
+	if code, out := doctor(t, dir, "--fix"); code != ExitOK || strings.Contains(out, "git tracks") {
+		t.Fatalf("--fix: exit = %d:\n%s", code, out)
+	}
+	if got := gitOut(t, dir, "ls-files", "--", AgentsSkillsDir+"/alpha"); got != "" {
+		t.Fatalf("still tracked: %q", got)
+	}
+	if got := gitOut(t, dir, "ls-files", "--", DefaultSkillsDir+"/alpha"); got == "" {
+		t.Fatal("--fix untracked the committed copy")
+	}
+}

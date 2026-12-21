@@ -36,10 +36,16 @@ func ignorePatterns(d *Descriptor, r Resource) []string {
 	var out []string
 	for _, dir := range writableDirs(r.Type) {
 		if !r.Commit || !slices.Contains(typeDirs(r.Type, d.CommitHarnesses), dir) {
-			out = append(out, "/"+path.Join(dir, r.Name)+"/")
+			out = append(out, ignoreLine(dir, r.Name))
 		}
 	}
 	return out
+}
+
+// ignoreLine is the root-anchored ignore-file line naming the resource name
+// under dir.
+func ignoreLine(dir, name string) string {
+	return "/" + path.Join(dir, name) + "/"
 }
 
 // committedPatterns name a committed resource's paths in the directories
@@ -47,7 +53,7 @@ func ignorePatterns(d *Descriptor, r Resource) []string {
 func committedPatterns(d *Descriptor, r Resource) []string {
 	var out []string
 	for _, dir := range typeDirs(r.Type, d.CommitHarnesses) {
-		out = append(out, "/"+path.Join(dir, r.Name)+"/")
+		out = append(out, ignoreLine(dir, r.Name))
 	}
 	return out
 }
@@ -59,7 +65,7 @@ func excludedPaths(d *Descriptor, resources []Resource, prefix string) []string 
 	var out []string
 	for _, r := range resources {
 		for _, dir := range d.customDirs(r.Type) {
-			out = append(out, "/"+path.Join(prefix, dir, r.Name)+"/")
+			out = append(out, ignoreLine(path.Join(prefix, dir), r.Name))
 		}
 	}
 	slices.Sort(out)
@@ -153,11 +159,35 @@ func syncBlockFile(file, name string, paths []string) error {
 	return writeFileAtomic(file, out, 0o644)
 }
 
+// excludedEntries are the paths the marked block of `.git/info/exclude` lists
+// under the project, project relative and without the trailing slash: where
+// the machine's custom harnesses wrote, as of the last sync.
+func excludedEntries(file, prefix string) []string {
+	var out []string
+	if file == "" {
+		return nil
+	}
+	for l := range blockLines(file) {
+		p, ok := strings.CutPrefix(strings.Trim(l, "/"), prefix)
+		if ok && p != "" && path.Clean(p) == p && strings.Contains(p, "/") && !strings.HasPrefix(p, "../") {
+			out = append(out, p)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 // gitignoreBlock is the set of lines inside the managed block of `.gitignore`,
 // empty when there is no file or no block.
 func gitignoreBlock(root string) map[string]bool {
+	return blockLines(filepath.Join(root, GitignoreName))
+}
+
+// blockLines is the set of lines inside the marked block of an ignore file,
+// empty when there is no file or no block.
+func blockLines(file string) map[string]bool {
 	out := map[string]bool{}
-	b, err := os.ReadFile(filepath.Join(root, GitignoreName))
+	b, err := os.ReadFile(file)
 	if err != nil {
 		return out
 	}

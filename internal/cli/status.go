@@ -128,16 +128,28 @@ func origin(s Source, ref string, lock *Lock) string {
 // Without a lock entry there is nothing to compare against, so a present
 // destination is `ok`.
 func (d *Descriptor) state(res Resource, lock *Lock) string {
+	missing, drifted := d.copyStates(res, lock)
+	switch {
+	case len(missing) > 0:
+		return StateMissing
+	case len(drifted) > 0:
+		return StateDrifted
+	}
+	return StateOK
+}
+
+// copyStates are the destinations of a resource, project relative, that are
+// absent and those whose digest differs from the lock's.
+func (d *Descriptor) copyStates(res Resource, lock *Lock) (missing, drifted []string) {
 	e, pinned := lock.entry(res.Type, res.Name)
-	state := StateOK
 	for _, dest := range d.dests(res) {
 		cur, err := readAt(d, res, dest)
-		if err != nil {
-			return StateMissing
-		}
-		if pinned && e.Digest != "" && e.Digest != cur.digest() {
-			state = StateDrifted
+		switch {
+		case err != nil:
+			missing = append(missing, rel(d.Root, dest))
+		case pinned && e.Digest != "" && e.Digest != cur.digest():
+			drifted = append(drifted, rel(d.Root, dest))
 		}
 	}
-	return state
+	return missing, drifted
 }

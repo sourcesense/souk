@@ -93,6 +93,9 @@ type syncer struct {
 	exclude  string
 	excluded []string
 	deletes  []managed
+	// leftovers are the copies a dropped harness left that match the lock: each
+	// is deleted, and named by its path.
+	leftovers []managed
 
 	// Restoring a resource is the only step that may need the network, so a
 	// failure there is collected rather than raised: the sync ends naming every
@@ -180,15 +183,26 @@ func (s *syncer) run() error {
 	if exclude != "" {
 		s.exclude, s.excluded = exclude, excludedPaths(s.d, resources, prefix)
 	}
+	// A copy left by a harness the machine dropped is deleted when it is what
+	// the lock says, and kept - still excluded from git - when it is not.
+	for _, c := range leftoverCopies(s.d, s.prev, resources, excludedEntries(exclude, prefix)) {
+		p := rel(s.d.Root, c.dest)
+		if !c.drifted {
+			s.leftovers = append(s.leftovers, managed{name: p, typ: c.res.Type, dest: c.dest})
+			continue
+		}
+		s.notes = append(s.notes, fmt.Sprintf("kept %s %s: it differs from the digest %s records, so sync leaves it in place",
+			c.res.Type, p, LockName))
+		if s.exclude != "" && !slices.Contains(writableDirs(c.res.Type), path.Dir(p)) {
+			s.excluded = append(s.excluded, ignoreLine(path.Join(prefix, path.Dir(p)), c.res.Name))
+			slices.Sort(s.excluded)
+		}
+	}
 	// Step 2: the new lock is a pure function of the descriptor - nothing is
 	// carried over from the previous one, which is only read.
 	lock := &Lock{Version: LockVersion, GeneratedBy: "souk " + Version}
 	for _, res := range resources {
-		for _, h := range s.d.Harnesses {
-			if why := skipReason(res.Type, h); why != "" {
-				s.notes = append(s.notes, fmt.Sprintf("skipped %s %s for %s: %s", res.Type, res.Name, h.name, why))
-			}
-		}
+		s.notes = append(s.notes, s.d.skipped(res)...)
 		entry, err := s.materialise(res)
 		if err != nil {
 			if codeOf(err) != ExitNetwork {
@@ -245,7 +259,7 @@ func (s *syncer) run() error {
 
 	// Step 3: what the previous lock tracked and the new one does not, in every
 	// directory souk could have written it into.
-	s.deletes = obsolete(s.prev, lock, s.d)
+	s.deletes = append(obsolete(s.prev, lock, s.d), s.leftovers...)
 	// Deleting what the tool never tracked is an explicit action, never a
 	// consequence of a plain sync.
 	if s.mode.prune {
@@ -362,6 +376,69 @@ func (s *syncer) apply() error {
 		return nil
 	}
 	return syncBlockFile(s.exclude, excludeName, s.excluded)
+}
+
+// leftoverCopy is a copy of a tracked resource in a directory this machine no
+// longer writes it into: what a harness the machine dropped left behind.
+type leftoverCopy struct {
+	res  Resource
+	dest string
+	// drifted says the copy differs from the digest the lock records: it is
+	// someone's work, so it is reported and never deleted.
+	drifted bool
+}
+
+// leftoverCopies are the copies of the resources the lock tracks that sit in a
+// directory souk can write them into - one of the table's, or one of a custom
+// harness the exclude block still lists, given as project-relative
+// `<dir>/<name>` paths - but that this machine no longer writes. A name the
+// project declared unmanaged is never one, nor a path another resource lives at.
+func leftoverCopies(d *Descriptor, lock *Lock, resources []Resource, excluded []string) []leftoverCopy {
+	own := map[string]bool{}
+	for _, ref := range d.Unmanaged {
+		typ, name := unmanagedType(ref)
+		own[namespace(typ)+"\x00"+name] = true
+	}
+	live := map[string]bool{}
+	names := map[string]int{}
+	for _, res := range resources {
+		names[res.Name]++
+		for _, dest := range d.dests(res) {
+			live[dest] = true
+		}
+	}
+	var out []leftoverCopy
+	for _, res := range resources {
+		e, ok := lock.entry(res.Type, res.Name)
+		if !ok || e.Digest == "" || res.Type == TypeBundle || own[namespace(res.Type)+"\x00"+res.Name] {
+			continue
+		}
+		dirs := d.everyDir(res.Type)
+		table := len(dirs)
+		for _, p := range excluded {
+			if path.Base(p) == res.Name && !slices.Contains(dirs, path.Dir(p)) {
+				dirs = append(dirs, path.Dir(p))
+			}
+		}
+		for i, dir := range dirs {
+			dest := filepath.Join(d.Root, filepath.FromSlash(dir), res.Name)
+			if live[dest] {
+				continue
+			}
+			cur, err := readTree(dest)
+			if err != nil {
+				continue
+			}
+			drifted := cur.digest() != e.Digest
+			// The exclude block does not say which type a path was written
+			// for: a name two types share is only claimed when it matches.
+			if drifted && i >= table && names[res.Name] > 1 {
+				continue
+			}
+			out = append(out, leftoverCopy{res: res, dest: dest, drifted: drifted})
+		}
+	}
+	return out
 }
 
 // obsolete is the deletion set: what the previous lock tracked at a destination
@@ -565,6 +642,14 @@ func (s *syncer) materialise(res Resource) (LockEntry, error) {
 	}
 	entry.Digest = digestOf(res, t)
 
+	// A copy that is there but differs is an update; copies that are only
+	// missing - a harness just added - are created.
+	differs := false
+	for i := range dests {
+		if curErrs[i] == nil && curs[i].digest() != entry.Digest {
+			differs = true
+		}
+	}
 	action := ActionCreated
 	switch {
 	case !anyPresent:
@@ -577,7 +662,7 @@ func (s *syncer) materialise(res Resource) (LockEntry, error) {
 			s.rows = append(s.rows, SyncRow{res.Name, res.Type, action})
 			return entry, nil
 		}
-	default:
+	case differs:
 		action = ActionUpdated
 	}
 	if res.Type == TypeBundle {

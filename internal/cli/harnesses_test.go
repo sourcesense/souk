@@ -64,3 +64,20 @@ func TestCompletionOffersTheHarnessNames(t *testing.T) {
 		t.Fatalf("rm offers a harness the machine does not have: %v", got)
 	}
 }
+
+// `harnesses rm` removes a custom harness by its name; `add` still refuses a
+// name that is not in the table.
+func TestHarnessesRmRemovesACustomHarnessByName(t *testing.T) {
+	dir := project(t, localDefault)
+	writeLocal(t, dir, "harnesses:\n  - codex\n  - name: mine\n    skills: tools/skills\n")
+	mustRun(t, "-C", dir, "harnesses", "rm", "mine")
+	if got := readFile(t, dir, LocalName); strings.Contains(got, "mine") || !strings.Contains(got, "codex") {
+		t.Fatalf("local.yaml = %q", got)
+	}
+	if code, _, _ := run(t, "-C", dir, "harnesses", "add", "mine"); code != ExitConfig {
+		t.Fatalf("add mine: exit = %d, want %d", code, ExitConfig)
+	}
+	if code, _, _ := run(t, "-C", dir, "harnesses", "rm", "kiro"); code != ExitConfig {
+		t.Fatalf("rm kiro: exit = %d, want %d", code, ExitConfig)
+	}
+}

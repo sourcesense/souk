@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -22,7 +23,9 @@ const AgentsSkillsDir = ".agents/skills"
 // skills from, the one it loads rules from (empty: it loads none), and whether
 // it loads Claude Code plugins. home and homeRules are the same directories
 // under the user's home, slash separated and relative to it: souk only reads
-// them, to find what shadows a project resource.
+// them, to find what shadows a project resource. own is the project directory
+// that belongs to the harness alone, empty when it has none: in a registry,
+// discovery skips it.
 type harness struct {
 	name      string
 	skills    []string
@@ -30,24 +33,25 @@ type harness struct {
 	plugins   bool
 	home      []string
 	homeRules string
+	own       string
 }
 
 // harnessTable is every harness souk knows. Adding a harness is one row.
 var harnessTable = []harness{
 	{name: "claude", skills: []string{DefaultSkillsDir}, rules: DefaultRulesDir, plugins: true,
-		home: []string{".claude/skills"}, homeRules: ".claude/rules"},
+		home: []string{".claude/skills"}, homeRules: ".claude/rules", own: ".claude"},
 	{name: "codex", skills: []string{AgentsSkillsDir},
-		home: []string{".agents/skills"}},
+		home: []string{".agents/skills"}, own: ".agents"},
 	{name: "cursor", skills: []string{AgentsSkillsDir, DefaultSkillsDir, ".cursor/skills"},
-		home: []string{".cursor/skills", ".agents/skills", ".claude/skills"}},
+		home: []string{".cursor/skills", ".agents/skills", ".claude/skills"}, own: ".cursor"},
 	{name: "copilot", skills: []string{AgentsSkillsDir, DefaultSkillsDir, ".github/skills"},
-		home: []string{".copilot/skills", ".agents/skills"}},
+		home: []string{".copilot/skills", ".agents/skills"}, own: ".github/skills"},
 	{name: "opencode", skills: []string{AgentsSkillsDir, DefaultSkillsDir, ".opencode/skills"},
-		home: []string{".config/opencode/skills", ".claude/skills", ".agents/skills"}},
+		home: []string{".config/opencode/skills", ".claude/skills", ".agents/skills"}, own: ".opencode"},
 	{name: "gemini", skills: []string{AgentsSkillsDir, ".gemini/skills"},
-		home: []string{".gemini/skills", ".agents/skills"}},
+		home: []string{".gemini/skills", ".agents/skills"}, own: ".gemini"},
 	{name: "devin", skills: []string{AgentsSkillsDir, ".devin/skills"},
-		home: []string{".config/devin/skills", ".agents/skills"}},
+		home: []string{".config/devin/skills", ".agents/skills"}, own: ".devin"},
 	{name: "amp", skills: []string{AgentsSkillsDir, DefaultSkillsDir},
 		home: []string{".config/agents/skills", ".agents/skills", ".claude/skills"}},
 }
@@ -216,29 +220,43 @@ func coveringDirs(hs []harness) []string {
 	return nil
 }
 
+// loads are the directories h loads a resource of that type from: in the
+// project, or under the user's home when home is set.
+func (h harness) loads(typ string, home bool) []string {
+	skills, rules := h.skills, h.rules
+	if home {
+		skills, rules = h.home, h.homeRules
+	}
+	switch {
+	case typ == TypeSkill:
+		return skills
+	case typ == TypePlugin && h.plugins && home:
+		return skills
+	case typ == TypePlugin && h.plugins:
+		return []string{DefaultSkillsDir}
+	case typ == TypeRule && rules != "":
+		return []string{rules}
+	}
+	return nil
+}
+
 // typeDirs are the project directories a resource of that type is written
 // into for the given harnesses: the covering skill directories for a skill,
-// `.claude/skills` for a plugin and `.claude/rules` for a rule when a harness
-// that loads them is among them.
+// and for a plugin or a rule every directory a harness among them loads it
+// from.
 func typeDirs(typ string, hs []harness) []string {
-	switch typ {
-	case TypeRule:
-		var out []string
-		for _, h := range hs {
-			if h.rules != "" && !slices.Contains(out, h.rules) {
-				out = append(out, h.rules)
+	if typ == TypeSkill {
+		return coveringDirs(hs)
+	}
+	var out []string
+	for _, h := range hs {
+		for _, dir := range h.loads(typ, false) {
+			if !slices.Contains(out, dir) {
+				out = append(out, dir)
 			}
 		}
-		return out
-	case TypePlugin:
-		if slices.ContainsFunc(hs, func(h harness) bool { return h.plugins }) {
-			return []string{DefaultSkillsDir}
-		}
-		return nil
-	case TypeBundle:
-		return nil
 	}
-	return coveringDirs(hs)
+	return out
 }
 
 // writableDirs are the directories souk can write a type into for any
@@ -277,12 +295,24 @@ func everyCombination(typ string) []string {
 // when it does.
 func skipReason(typ string, h harness) string {
 	switch {
-	case typ == TypePlugin && !h.plugins:
+	case typ == TypeSkill || typ == TypeBundle || len(h.loads(typ, false)) > 0:
+		return ""
+	case typ == TypePlugin:
 		return h.name + " does not load Claude Code plugins"
-	case typ == TypeRule && h.rules == "":
-		return h.name + " does not load rules"
 	}
-	return ""
+	return h.name + " does not load rules"
+}
+
+// skipped are the lines saying which of the machine's harnesses a resource is
+// skipped for, and why.
+func (d *Descriptor) skipped(res Resource) []string {
+	var out []string
+	for _, h := range d.Harnesses {
+		if why := skipReason(res.Type, h); why != "" {
+			out = append(out, fmt.Sprintf("skipped %s %s for %s: %s", res.Type, res.Name, h.name, why))
+		}
+	}
+	return out
 }
 
 // homeDirs are the directories under the user's home where the harnesses load
@@ -290,20 +320,20 @@ func skipReason(typ string, h harness) string {
 func homeDirs(typ string, hs []harness) []string {
 	var out []string
 	for _, h := range hs {
-		var dirs []string
-		switch {
-		case typ == TypeRule && h.homeRules != "":
-			dirs = []string{h.homeRules}
-		case typ == TypeSkill, typ == TypePlugin && h.plugins:
-			dirs = h.home
-		}
-		for _, dir := range dirs {
+		for _, dir := range h.loads(typ, true) {
 			if !slices.Contains(out, dir) {
 				out = append(out, dir)
 			}
 		}
 	}
 	return out
+}
+
+// everyDir are the directories souk can write a type into on this machine or
+// any other: every one of the table, then those of the machine's custom
+// harnesses.
+func (d *Descriptor) everyDir(typ string) []string {
+	return append(slices.Clone(writableDirs(typ)), d.customDirs(typ)...)
 }
 
 // customDirs are the directories this machine writes a type into that no

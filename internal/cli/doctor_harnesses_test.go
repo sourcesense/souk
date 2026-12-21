@@ -163,3 +163,34 @@ func TestDoctorChecksDivergenceInEveryHarnessCopy(t *testing.T) {
 		t.Fatalf("drift not reported: %v\n%s", codes, messages)
 	}
 }
+
+// doctor names only the copy that is actually missing, not every copy.
+func TestDoctorNamesOnlyTheMissingCopy(t *testing.T) {
+	fakeHome(t)
+	dir := harnessProject(t, "harnesses: [claude, codex]\n", alphaDescriptor, map[string]string{"local-registry/skills/alpha/SKILL.md": describedSkill})
+	if err := os.RemoveAll(filepath.Join(dir, AgentsSkillsDir, "alpha")); err != nil {
+		t.Fatal(err)
+	}
+	_, out := doctor(t, dir)
+	if !strings.Contains(out, "missing from .agents/skills/alpha;") {
+		t.Fatalf("doctor:\n%s", out)
+	}
+}
+
+// A copy a dropped harness left is a warning: one sync would delete, or, once
+// edited, one sync leaves in place.
+func TestDoctorWarnsOnACopyNoHarnessOfTheMachineWrites(t *testing.T) {
+	fakeHome(t)
+	dir := harnessProject(t, "harnesses: [claude, codex]\n", alphaDescriptor, map[string]string{"local-registry/skills/alpha/SKILL.md": describedSkill})
+	writeLocal(t, dir, "harnesses: [codex]\n")
+	_, out := doctor(t, dir)
+	if !strings.Contains(out, "skill \"alpha\" is still at .claude/skills/alpha") || !strings.Contains(out, "souk sync") {
+		t.Fatalf("doctor:\n%s", out)
+	}
+	writeAt(t, dir, DefaultSkillsDir+"/alpha/SKILL.md", "edited\n")
+	mustRun(t, "-C", dir, "sync")
+	_, codes, messages := doctorCodes(t, dir)
+	if !slices.Contains(codes, "leftover-copy") || !strings.Contains(messages, "differs from the digest") {
+		t.Fatalf("drifted copy not reported: %v\n%s", codes, messages)
+	}
+}

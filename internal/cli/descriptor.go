@@ -537,7 +537,7 @@ func (d *Descriptor) unmanagedDests() map[string]bool {
 	out := make(map[string]bool, len(d.Unmanaged))
 	for _, ref := range d.Unmanaged {
 		typ, name := unmanagedType(ref)
-		for _, dir := range append(writableDirs(namespace(typ)), d.customDirs(namespace(typ))...) {
+		for _, dir := range d.everyDir(namespace(typ)) {
 			out[filepath.Join(d.Root, filepath.FromSlash(dir), name)] = true
 		}
 	}
