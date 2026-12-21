@@ -279,6 +279,11 @@ func (dc *doctorRun) coherence() {
 			dc.bundleState(res)
 			continue
 		}
+		for _, h := range dc.d.Harnesses {
+			if why := skipReason(res.Type, h); why != "" {
+				dc.diag(LevelInfo, "skipped-resource", res.Name, "skipped %s %s for %s: %s", res.Type, res.Name, h.name, why)
+			}
+		}
 		switch dc.d.state(res, dc.lock) {
 		case StateMissing:
 			dc.diag(LevelError, "resource-missing", res.Name,
@@ -341,32 +346,33 @@ func (dc *doctorRun) registryContents() {
 	}
 }
 
-// shadowing is the only place souk looks inside ~/.claude/, read-only: Claude
-// Code loads the user and the project resources together, so two homonyms
+// shadowing is the only place souk looks inside the user's home, read-only: a
+// harness loads the user and the project resources together, so two homonyms
 // behave in a way that depends on the machine and is invisible from the
-// project. An absent or unreadable home is skipped in silence.
+// project. The home directories are those the machine's harnesses read. An
+// absent or unreadable home is skipped in silence.
 func (dc *doctorRun) shadowing() {
 	home, err := userHome()
 	if err != nil || home == "" {
 		return
 	}
 	for _, res := range dc.res {
-		if res.Type == TypeBundle {
-			continue // a bundle is a Taskfile under .souk/; Claude Code never loads it
+		var found []string
+		for _, dir := range homeDirs(res.Type, dc.d.Harnesses) {
+			p := filepath.Join(home, filepath.FromSlash(dir), res.Name)
+			if _, err := os.Stat(p); err == nil {
+				found = append(found, p)
+			}
 		}
-		p := filepath.Join(home, ".claude", "skills", res.Name)
-		if res.Type == TypeRule {
-			p = filepath.Join(home, ".claude", "rules", res.Name)
-		}
-		if _, err := os.Stat(p); err != nil {
+		if len(found) == 0 {
 			continue
 		}
 		dc.diag(LevelWarning, "shadowed-resource", res.Name,
 			"%s %q is installed at user level too\n"+
 				"           project: %s\n"+
 				"           user:    %s\n"+
-				"         -> rename the project one with `as`; souk does not touch ~/.claude/",
-			res.Type, res.Name, dc.d.relDests(res), p)
+				"         -> rename the project one with `as`; souk does not touch the user's home",
+			res.Type, res.Name, dc.d.relDests(res), strings.Join(found, ", "))
 	}
 }
 
@@ -539,7 +545,8 @@ func (dc *doctorRun) caseCollisions() {
 	for _, typ := range []string{TypeSkill, TypeRule} {
 		seen := map[string]string{}
 		for _, m := range destinations(dc.d, typ) {
-			k := strings.ToLower(m.name)
+			// a collision is within one directory: the same name in two is a copy
+			k := filepath.Dir(m.dest) + "\x00" + strings.ToLower(m.name)
 			if prev, dup := seen[k]; dup {
 				dc.diag(LevelError, "case-collision", m.name,
 					"%ss %q and %q differ only by case and collide on a case-insensitive filesystem",
@@ -1058,26 +1065,36 @@ func (dc *doctorRun) addTextAttribute() error {
 	if body != "" && !strings.HasSuffix(body, "\n") {
 		body += "\n"
 	}
+	var added []string
 	for _, p := range textPatterns(dc.d) {
+		if hasTextAttribute(dc.d.Root, []string{strings.TrimSuffix(p, "/** -text")}) {
+			continue
+		}
 		body += p + "\n"
+		added = append(added, p)
 	}
 	if err := writeFileAtomic(path, []byte(body), 0o644); err != nil {
 		return err
 	}
-	dc.r.Printf("added %s to .gitattributes", strings.Join(textPatterns(dc.d), " and "))
+	dc.r.Printf("added %s to .gitattributes", strings.Join(added, " and "))
 	return nil
 }
 
-// textPatterns are the `-text` lines the project needs: one per managed
-// destination, collapsed to `.claude/** -text` when both are at their defaults.
+// textPatterns are the `-text` lines the project needs: one per directory souk
+// writes on this machine, with `.claude/skills` and `.claude/rules` collapsed
+// to `.claude/** -text` when both are among them.
 func textPatterns(d *Descriptor) []string {
 	dirs := managedDirs(d)
-	if slices.Equal(dirs, []string{DefaultSkillsDir, DefaultRulesDir}) {
-		return []string{".claude/** -text"}
-	}
+	pair := slices.Contains(dirs, DefaultSkillsDir) && slices.Contains(dirs, DefaultRulesDir)
 	var out []string
 	for _, dir := range dirs {
-		out = append(out, dir+"/** -text")
+		switch {
+		case pair && dir == DefaultSkillsDir:
+			out = append(out, ".claude/** -text")
+		case pair && dir == DefaultRulesDir:
+		default:
+			out = append(out, dir+"/** -text")
+		}
 	}
 	return out
 }

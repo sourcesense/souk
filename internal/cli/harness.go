@@ -20,24 +20,36 @@ const AgentsSkillsDir = ".agents/skills"
 
 // harness is one row of the harness table: the project directories it loads
 // skills from, the one it loads rules from (empty: it loads none), and whether
-// it loads Claude Code plugins.
+// it loads Claude Code plugins. home and homeRules are the same directories
+// under the user's home, slash separated and relative to it: souk only reads
+// them, to find what shadows a project resource.
 type harness struct {
-	name    string
-	skills  []string
-	rules   string
-	plugins bool
+	name      string
+	skills    []string
+	rules     string
+	plugins   bool
+	home      []string
+	homeRules string
 }
 
 // harnessTable is every harness souk knows. Adding a harness is one row.
 var harnessTable = []harness{
-	{name: "claude", skills: []string{DefaultSkillsDir}, rules: DefaultRulesDir, plugins: true},
-	{name: "codex", skills: []string{AgentsSkillsDir}},
-	{name: "cursor", skills: []string{AgentsSkillsDir, DefaultSkillsDir, ".cursor/skills"}},
-	{name: "copilot", skills: []string{AgentsSkillsDir, DefaultSkillsDir, ".github/skills"}},
-	{name: "opencode", skills: []string{AgentsSkillsDir, DefaultSkillsDir, ".opencode/skills"}},
-	{name: "gemini", skills: []string{AgentsSkillsDir, ".gemini/skills"}},
-	{name: "devin", skills: []string{AgentsSkillsDir, ".devin/skills"}},
-	{name: "amp", skills: []string{AgentsSkillsDir, DefaultSkillsDir}},
+	{name: "claude", skills: []string{DefaultSkillsDir}, rules: DefaultRulesDir, plugins: true,
+		home: []string{".claude/skills"}, homeRules: ".claude/rules"},
+	{name: "codex", skills: []string{AgentsSkillsDir},
+		home: []string{".agents/skills"}},
+	{name: "cursor", skills: []string{AgentsSkillsDir, DefaultSkillsDir, ".cursor/skills"},
+		home: []string{".cursor/skills", ".agents/skills", ".claude/skills"}},
+	{name: "copilot", skills: []string{AgentsSkillsDir, DefaultSkillsDir, ".github/skills"},
+		home: []string{".copilot/skills", ".agents/skills"}},
+	{name: "opencode", skills: []string{AgentsSkillsDir, DefaultSkillsDir, ".opencode/skills"},
+		home: []string{".config/opencode/skills", ".claude/skills", ".agents/skills"}},
+	{name: "gemini", skills: []string{AgentsSkillsDir, ".gemini/skills"},
+		home: []string{".gemini/skills", ".agents/skills"}},
+	{name: "devin", skills: []string{AgentsSkillsDir, ".devin/skills"},
+		home: []string{".config/devin/skills", ".agents/skills"}},
+	{name: "amp", skills: []string{AgentsSkillsDir, DefaultSkillsDir},
+		home: []string{".config/agents/skills", ".agents/skills", ".claude/skills"}},
 }
 
 func harnessNames() []string {
@@ -271,6 +283,27 @@ func skipReason(typ string, h harness) string {
 		return h.name + " does not load rules"
 	}
 	return ""
+}
+
+// homeDirs are the directories under the user's home where the harnesses load
+// a resource of that type from, each once.
+func homeDirs(typ string, hs []harness) []string {
+	var out []string
+	for _, h := range hs {
+		var dirs []string
+		switch {
+		case typ == TypeRule && h.homeRules != "":
+			dirs = []string{h.homeRules}
+		case typ == TypeSkill, typ == TypePlugin && h.plugins:
+			dirs = h.home
+		}
+		for _, dir := range dirs {
+			if !slices.Contains(out, dir) {
+				out = append(out, dir)
+			}
+		}
+	}
+	return out
 }
 
 // customDirs are the directories this machine writes a type into that no
