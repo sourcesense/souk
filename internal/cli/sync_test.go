@@ -373,31 +373,6 @@ func TestWithoutAPreviousLockNothingIsDeleted(t *testing.T) {
 	}
 }
 
-func TestChangingTheManagedDestinationMovesTheTree(t *testing.T) {
-	dir := localProject(t, localDefault+"skills:\n  - source: default\n    include: [skills/alpha]\nrules:\n  - source: default\n    include: [rules/golang]\n", map[string]string{
-		"local-registry/skills/alpha/SKILL.md":  "---\nname: alpha\n---\nbody\n",
-		"local-registry/rules/golang/golang.md": "use gofmt\n",
-	})
-	run(t, "-C", dir, "sync")
-	rewriteDescriptor(t, dir, "version: 1\nskills_dir: agents/skills\nrules_dir: agents/rules\n"+
-		"registries:\n  default: ./local-registry\nskills:\n  - source: default\n    include: [skills/alpha]\nrules:\n  - source: default\n    include: [rules/golang]\n")
-	if code, _, errOut := run(t, "-C", dir, "sync"); code != ExitOK {
-		t.Fatalf("exit = %d (%q)", code, errOut)
-	}
-	if got := readFile(t, dir, "agents", "skills", "alpha", "SKILL.md"); got != "---\nname: alpha\n---\nbody\n" {
-		t.Fatalf("new destination = %q", got)
-	}
-	if got := readFile(t, dir, "agents", "rules", "golang", "golang.md"); got != "use gofmt\n" {
-		t.Fatalf("new rule destination = %q", got)
-	}
-	if _, err := os.Stat(filepath.Join(dir, DefaultSkillsDir, "alpha")); err == nil {
-		t.Fatal("the old destination was not cleaned")
-	}
-	if _, err := os.Stat(filepath.Join(dir, DefaultRulesDir, "golang", "golang.md")); err == nil {
-		t.Fatal("the old rule destination was not cleaned")
-	}
-}
-
 func TestDryRunPrintsThePlanAndWritesNothing(t *testing.T) {
 	dir := localProject(t, twoSkills, twoSkillFiles)
 	run(t, "-C", dir, "sync")

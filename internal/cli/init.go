@@ -9,8 +9,9 @@ import (
 	"strings"
 )
 
-// Default managed destinations (SPEC section 2); overridable in the descriptor
-// with skills_dir / rules_dir / resources_dir, which init does not write.
+// Default managed destinations (SPEC section 2): Claude Code's skill and rule
+// directories, and resources_dir, overridable in the descriptor, which init
+// does not write.
 // resources_dir is where a bundle seeds its resources: they are the project's
 // own files, which is why it defaults outside .claude/.
 const (

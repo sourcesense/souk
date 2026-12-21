@@ -12,6 +12,9 @@ import (
 // block in it lists the resources kept out of git.
 const GitignoreName = ".gitignore"
 
+// excludeName is how `.git/info/exclude` is named in a plan and a message.
+const excludeName = ".git/info/exclude"
+
 // ignored is the exact path of every managed resource not committed, as a
 // root-anchored `.gitignore` pattern, plus the machine's own `.souk/local.yaml`,
 // sorted so the block is stable. It depends on the descriptor alone, never on
@@ -31,20 +34,54 @@ func ignored(d *Descriptor, resources []Resource) []string {
 // one per directory souk can write it into for any harness.
 func ignorePatterns(d *Descriptor, r Resource) []string {
 	var out []string
-	for _, dir := range atDirs(writableDirs(r.Type), d.SkillsDir, d.RulesDir) {
+	for _, dir := range writableDirs(r.Type) {
 		out = append(out, "/"+path.Join(dir, r.Name)+"/")
 	}
 	return out
 }
 
-// gitignorePlan is what `.gitignore` should become: the block between the
+// excludedPaths are the lines of the marked block of `.git/info/exclude`: every
+// resource's path in the directories of the machine's custom harnesses,
+// anchored at the work tree, whose top prefix is the project's path in.
+func excludedPaths(d *Descriptor, resources []Resource, prefix string) []string {
+	var out []string
+	for _, r := range resources {
+		for _, dir := range d.customDirs(r.Type) {
+			out = append(out, "/"+path.Join(prefix, dir, r.Name)+"/")
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// excludeFile is the clone's `.git/info/exclude`, as git names it (a worktree
+// shares its main checkout's), and the project's path inside the work tree.
+// Outside a git repository there is none.
+func excludeFile(root string) (file, prefix string) {
+	file, err := git(root, "rev-parse", "--git-path", "info/exclude")
+	if err != nil {
+		return "", ""
+	}
+	prefix, _ = git(root, "rev-parse", "--show-prefix")
+	if !filepath.IsAbs(file) {
+		file = filepath.Join(root, file)
+	}
+	return file, prefix
+}
+
+// gitignorePlan is what `.gitignore` should become.
+func gitignorePlan(root string, paths []string) ([]byte, string, error) {
+	return blockFilePlan(filepath.Join(root, GitignoreName), GitignoreName, paths)
+}
+
+// blockFilePlan is what an ignore file should become: the block between the
 // markers rewritten with paths, or taken out when paths is empty. Everything
 // outside the markers is kept byte for byte, and the file itself always stays.
-func gitignorePlan(root string, paths []string) ([]byte, string, error) {
-	b, err := os.ReadFile(filepath.Join(root, GitignoreName))
+func blockFilePlan(file, name string, paths []string) ([]byte, string, error) {
+	b, err := os.ReadFile(file)
 	exists := err == nil
 	if err != nil && !os.IsNotExist(err) {
-		return nil, "", errf(ExitConfig, "unreadable-gitignore", "cannot read %s: %v", GitignoreName, err)
+		return nil, "", errf(ExitConfig, "unreadable-gitignore", "cannot read %s: %v", name, err)
 	}
 	text := string(b)
 	var block string
@@ -92,11 +129,16 @@ func cutBlock(text string) (before, after string, ok bool) {
 
 // syncGitignore performs the plan.
 func syncGitignore(root string, paths []string) error {
-	out, action, err := gitignorePlan(root, paths)
+	return syncBlockFile(filepath.Join(root, GitignoreName), GitignoreName, paths)
+}
+
+// syncBlockFile performs the plan of an ignore file.
+func syncBlockFile(file, name string, paths []string) error {
+	out, action, err := blockFilePlan(file, name, paths)
 	if err != nil || action == ActionUnchanged {
 		return err
 	}
-	return writeFileAtomic(filepath.Join(root, GitignoreName), out, 0o644)
+	return writeFileAtomic(file, out, 0o644)
 }
 
 // gitignoreBlock is the set of lines inside the managed block of `.gitignore`,

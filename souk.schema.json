@@ -94,7 +94,7 @@
           "include"
         ],
         "type": "object",
-        "description": "a long-form entry: the registry it comes from and the plugin directories it selects; each plugin is installed under skills_dir by its plugin.json name"
+        "description": "a long-form entry: the registry it comes from and the plugin directories it selects; each plugin is installed under .claude/skills by its plugin.json name"
       },
       "type": "array"
     },
@@ -178,11 +178,6 @@
       },
       "type": "array"
     },
-    "rules_dir": {
-      "default": ".claude/rules",
-      "description": "path relative to the project root; absolute or escaping paths are rejected",
-      "type": "string"
-    },
     "skills": {
       "items": {
         "additionalProperties": false,
@@ -238,11 +233,6 @@
       },
       "type": "array",
       "uniqueItems": true
-    },
-    "skills_dir": {
-      "default": ".claude/skills",
-      "description": "path relative to the project root; absolute or escaping paths are rejected",
-      "type": "string"
     },
     "version": {
       "const": 1

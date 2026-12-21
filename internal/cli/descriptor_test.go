@@ -11,9 +11,6 @@ import (
 const specExample = `# yaml-language-server: $schema=https://raw.githubusercontent.com/sourcesense/souk/main/souk.schema.json
 version: 1
 
-skills_dir: .claude/skills
-rules_dir: .claude/rules
-
 registries:
   default: github.com/sourcesense/claude-registry
   acme: github.com/acme/claude-registry
@@ -80,9 +77,6 @@ func wantConfigError(t *testing.T, err error, must ...string) {
 
 func TestSpecExampleLoads(t *testing.T) {
 	d := mustParse(t, specExample)
-	if d.SkillsDir != ".claude/skills" || d.RulesDir != ".claude/rules" {
-		t.Fatalf("dirs = %q %q", d.SkillsDir, d.RulesDir)
-	}
 	res, err := d.Resources()
 	if err != nil {
 		t.Fatal(err)
@@ -251,21 +245,6 @@ func TestPathSourceIsRelativeToTheRootAndAbsoluteIsExitTwo(t *testing.T) {
 func TestRefOnAPathSourceIsExitTwo(t *testing.T) {
 	_, err := parse(t, minimal+"skills:\n  - source: ./local\n    ref: main\n    include: [skills/a]\n")
 	wantConfigError(t, err, "ref")
-}
-
-func TestManagedDirsDefaultAndValidate(t *testing.T) {
-	d := mustParse(t, minimal)
-	if d.SkillsDir != DefaultSkillsDir || d.RulesDir != DefaultRulesDir {
-		t.Fatalf("defaults = %q %q", d.SkillsDir, d.RulesDir)
-	}
-	d = mustParse(t, minimal+"skills_dir: agents/skills\nrules_dir: agents/rules\n")
-	if d.SkillsDir != "agents/skills" || d.RulesDir != "agents/rules" {
-		t.Fatalf("dirs = %q %q", d.SkillsDir, d.RulesDir)
-	}
-	for _, bad := range []string{"skills_dir: /abs\n", "rules_dir: ../outside\n"} {
-		_, err := parse(t, minimal+bad)
-		wantConfigError(t, err)
-	}
 }
 
 // The rendering regime is gone, and a descriptor written against it is refused

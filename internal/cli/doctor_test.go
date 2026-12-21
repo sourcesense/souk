@@ -437,8 +437,8 @@ func TestDoctorFixAddsTheTextAttribute(t *testing.T) {
 
 func TestDoctorFixWritesOnePatternPerCustomDestination(t *testing.T) {
 	fakeHome(t)
-	dir := localProject(t, "version: 1\nregistries:\n  default: ./local-registry\n"+
-		"skills_dir: agents/skills\nrules_dir: agents/rules\n", nil)
+	dir := localProject(t, "version: 1\nregistries:\n  default: ./local-registry\n", nil)
+	writeLocal(t, dir, "harnesses:\n  - name: mine\n    skills: agents/skills\n    rules: agents/rules\n")
 	gitInit(t, dir)
 	gitCmd(t, dir, "config", "core.autocrlf", "true")
 	if code, out := doctor(t, dir, "--fix"); code != ExitOK {
