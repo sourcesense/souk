@@ -218,7 +218,9 @@ func (dc *doctorRun) orphans() []managed { return projectOrphans(dc.d, dc.lock, 
 func projectOrphans(d *Descriptor, lock *Lock, resources []Resource) []managed {
 	known := lockDests(d.Root, lock)
 	for _, res := range resources {
-		known[d.dest(res)] = true
+		for _, dest := range d.dests(res) {
+			known[dest] = true
+		}
 	}
 	return orphans(d, known)
 }
@@ -262,10 +264,7 @@ func (dc *doctorRun) unmanageOrphans(ask bool) error {
 
 func (dc *doctorRun) coherence() {
 	for _, o := range dc.orphans() {
-		dir := dc.d.SkillsDir
-		if o.typ == TypeRule {
-			dir = dc.d.RulesDir
-		}
+		dir := path.Dir(rel(dc.d.Root, o.dest))
 		dc.diag(LevelWarning, "orphan-resource", o.name,
 			"%s %q is under %s but not declared in %s\n"+
 				"         -> declare it as the project's own, and souk leaves it alone:\n"+
@@ -284,7 +283,7 @@ func (dc *doctorRun) coherence() {
 		case StateMissing:
 			dc.diag(LevelError, "resource-missing", res.Name,
 				"%s %q is declared in %s but missing from %s; run `souk sync`",
-				res.Type, res.Name, DescriptorName, rel(dc.d.Root, dc.d.dest(res)))
+				res.Type, res.Name, DescriptorName, dc.d.relDests(res))
 		case StateDrifted:
 			dc.diag(LevelWarning, "digest-drifted", res.Name,
 				"%s %q differs from the digest %s records: the next sync overwrites it, with a visible diff in git\n"+
@@ -311,14 +310,14 @@ func (dc *doctorRun) unmanagedState() {
 		if dc.d.unmanagedState(typ, name) != StateMissing {
 			continue
 		}
-		dir := dc.d.SkillsDir
-		if typ == TypeRule {
-			dir = dc.d.RulesDir
+		var at []string
+		for _, dir := range dc.d.dirs(typ) {
+			at = append(at, path.Join(dir, name))
 		}
 		dc.diag(LevelWarning, "unmanaged-missing", name,
 			"%s %q is declared unmanaged in %s but there is nothing at %s\n"+
 				"         -> restore the directory, or drop the line: souk cannot install it",
-			typ, name, DescriptorName, path.Join(dir, name))
+			typ, name, DescriptorName, strings.Join(at, ", "))
 	}
 }
 
@@ -367,7 +366,7 @@ func (dc *doctorRun) shadowing() {
 				"           project: %s\n"+
 				"           user:    %s\n"+
 				"         -> rename the project one with `as`; souk does not touch ~/.claude/",
-			res.Type, res.Name, rel(dc.d.Root, dc.d.dest(res)), p)
+			res.Type, res.Name, dc.d.relDests(res), p)
 	}
 }
 
@@ -435,34 +434,40 @@ func (dc *doctorRun) artefacts() {
 	dc.caseCollisions()
 	for _, res := range dc.res {
 		dc.registrySymlinks(res)
-		dest := dc.d.dest(res)
-		if _, err := os.Lstat(dest); err != nil {
-			continue // already an error: the resource is missing
+		for _, dest := range dc.d.dests(res) {
+			dc.artefact(res, dest)
 		}
-		dc.unsafePaths(res, dest)
-		if res.Type == TypeRule {
-			dc.rule(res, dest)
-			continue
-		}
-		if res.Type == TypeBundle {
-			// A bundle publishes a Taskfile, not a manifest, so there is no
-			// frontmatter to judge. Its managed zone is two paths - the
-			// taskfile `dest` already named, and the scripts directory beside
-			// it - and nothing under `<resources_dir>/` is walked: the project
-			// owns that, and souk does not report on it.
-			_, also := bundleDests(dc.d.Root, res.Name)
-			for _, p := range also {
-				dc.unsafePaths(res, p)
-			}
-			continue
-		}
-		if res.Type == TypePlugin {
-			dc.plugin(res, dest)
-			continue
-		}
-		dc.skill(res, dest)
 	}
 	dc.loadedTwice()
+}
+
+// artefact checks the copy of a resource at one of its destinations.
+func (dc *doctorRun) artefact(res Resource, dest string) {
+	if _, err := os.Lstat(dest); err != nil {
+		return // already an error: the resource is missing
+	}
+	dc.unsafePaths(res, dest)
+	if res.Type == TypeRule {
+		dc.rule(res, dest)
+		return
+	}
+	if res.Type == TypeBundle {
+		// A bundle publishes a Taskfile, not a manifest, so there is no
+		// frontmatter to judge. Its managed zone is two paths - the
+		// taskfile `dest` already named, and the scripts directory beside
+		// it - and nothing under `<resources_dir>/` is walked: the project
+		// owns that, and souk does not report on it.
+		_, also := bundleDests(dc.d.Root, res.Name)
+		for _, p := range also {
+			dc.unsafePaths(res, p)
+		}
+		return
+	}
+	if res.Type == TypePlugin {
+		dc.plugin(res, dest)
+		return
+	}
+	dc.skill(res, dest)
 }
 
 // pluginRoot is how a plugin's hooks and MCP servers name a file of their own.
@@ -757,7 +762,7 @@ func (dc *doctorRun) bundleState(res Resource) {
 	case StateMissing:
 		dc.diag(LevelError, "resource-missing", res.Name,
 			"bundle %q is declared in %s but %s is missing; run `souk sync`",
-			res.Name, DescriptorName, rel(dc.d.Root, dc.d.dest(res)))
+			res.Name, DescriptorName, dc.d.relDests(res))
 	case StateDrifted:
 		dc.diag(LevelWarning, "digest-drifted", res.Name,
 			"bundle %q: the managed zone under %s is not what %s pins: the next sync overwrites it\n%s"+
@@ -916,13 +921,15 @@ func (dc *doctorRun) reachability() {
 func (dc *doctorRun) executables() []string {
 	var out []string
 	for _, res := range dc.res {
-		t, err := readResource(dc.d, res)
-		if err != nil {
-			continue
-		}
-		for _, f := range t {
-			if f.exec {
-				out = append(out, rel(dc.d.Root, filepath.Join(dc.d.treeRoot(res), filepath.FromSlash(f.path))))
+		for _, dest := range dc.d.dests(res) {
+			t, err := readAt(dc.d, res, dest)
+			if err != nil {
+				continue
+			}
+			for _, f := range t {
+				if f.exec {
+					out = append(out, rel(dc.d.Root, filepath.Join(dc.d.treeRoot(res, dest), filepath.FromSlash(f.path))))
+				}
 			}
 		}
 	}
@@ -938,20 +945,29 @@ func (dc *doctorRun) executables() []string {
 func (dc *doctorRun) fixable() []Diagnostic {
 	var out []Diagnostic
 	for _, res := range dc.uncommittedInIndex() {
-		dest := rel(dc.d.Root, dc.d.dest(res))
+		dest := dc.d.relDests(res)
 		out = append(out, Diagnostic{Level: LevelWarning, Code: "uncommitted-resource-tracked", Resource: res.Name,
 			Message: fmt.Sprintf("%s %q has commit: false but git tracks %s, so the next commit still carries it\n"+
 				"         -> souk doctor --fix          (git rm --cached, the files stay on disk)", res.Type, res.Name, dest)})
 	}
 	listed := gitignoreBlock(dc.d.Root)
 	for _, res := range dc.res {
-		if p := ignorePattern(dc.d, res); res.Commit && listed[p] {
+		if !res.Commit {
+			continue
+		}
+		var hit []string
+		for _, p := range ignorePatterns(dc.d, res) {
+			if listed[p] {
+				hit = append(hit, p)
+			}
+		}
+		if len(hit) > 0 {
 			out = append(out, Diagnostic{Level: LevelWarning, Code: "committed-resource-ignored", Resource: res.Name,
 				Message: fmt.Sprintf("%s %q is committed but the souk block in %s ignores %s, so git never sees it\n"+
-					"         -> souk doctor --fix          (rewrites the block)", res.Type, res.Name, GitignoreName, p)})
+					"         -> souk doctor --fix          (rewrites the block)", res.Type, res.Name, GitignoreName, strings.Join(hit, ", "))})
 		}
 	}
-	if convertsNewlines(dc.d.Root) && !hasTextAttribute(dc.d.Root, dc.managedDirs()) {
+	if convertsNewlines(dc.d.Root) && !hasTextAttribute(dc.d.Root, managedDirs(dc.d)) {
 		out = append(out, Diagnostic{Level: LevelWarning, Code: "gitattributes-missing-text",
 			Message: fmt.Sprintf("git may convert the newlines of the managed tree, which makes every digest diverge\n"+
 				"         -> souk doctor --fix          (adds %s to .gitattributes)",
@@ -1001,7 +1017,7 @@ func (dc *doctorRun) uncommittedInIndex() []Resource {
 		if res.Commit {
 			continue
 		}
-		if files, err := git(dc.d.Root, "ls-files", "--", rel(dc.d.Root, dc.d.dest(res))); err == nil && files != "" {
+		if dc.tracked(res) != nil {
 			out = append(out, res)
 		}
 	}
@@ -1014,13 +1030,27 @@ func (dc *doctorRun) untrack(name string) error {
 		if res.Name != name {
 			continue
 		}
-		dest := rel(dc.d.Root, dc.d.dest(res))
-		if _, err := git(dc.d.Root, "rm", "-r", "--cached", "--quiet", "--", dest); err != nil {
-			return errf(ExitConfig, "git-failed", "cannot untrack %s: %v", dest, err)
+		for _, dest := range dc.tracked(res) {
+			if _, err := git(dc.d.Root, "rm", "-r", "--cached", "--quiet", "--", dest); err != nil {
+				return errf(ExitConfig, "git-failed", "cannot untrack %s: %v", dest, err)
+			}
+			dc.r.Printf("untracked %s", dest)
 		}
-		dc.r.Printf("untracked %s", dest)
 	}
 	return nil
+}
+
+// tracked are the destinations of a resource git has in its index, project
+// relative.
+func (dc *doctorRun) tracked(res Resource) []string {
+	var out []string
+	for _, dest := range dc.d.dests(res) {
+		p := rel(dc.d.Root, dest)
+		if files, err := git(dc.d.Root, "ls-files", "--", p); err == nil && files != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // addTextAttribute appends the missing `-text` patterns to .gitattributes,
@@ -1045,12 +1075,13 @@ func (dc *doctorRun) addTextAttribute() error {
 // textPatterns are the `-text` lines the project needs: one per managed
 // destination, collapsed to `.claude/** -text` when both are at their defaults.
 func textPatterns(d *Descriptor) []string {
-	if d.SkillsDir == DefaultSkillsDir && d.RulesDir == DefaultRulesDir {
+	dirs := managedDirs(d)
+	if slices.Equal(dirs, []string{DefaultSkillsDir, DefaultRulesDir}) {
 		return []string{".claude/** -text"}
 	}
-	out := []string{d.SkillsDir + "/** -text"}
-	if d.RulesDir != d.SkillsDir {
-		out = append(out, d.RulesDir+"/** -text")
+	var out []string
+	for _, dir := range dirs {
+		out = append(out, dir+"/** -text")
 	}
 	return out
 }
@@ -1072,12 +1103,26 @@ func hasTextAttribute(root string, dirs []string) bool {
 
 // ------------------------------------------------------------------ helpers
 
-// managedDirs are the two destinations, project relative and slash separated.
-func (dc *doctorRun) managedDirs() []string {
-	if dc.d.SkillsDir == dc.d.RulesDir {
-		return []string{dc.d.SkillsDir}
+// managedDirs are the distinct directories skills and rules are materialised
+// into, project relative and slash separated.
+func managedDirs(d *Descriptor) []string {
+	var out []string
+	for _, dir := range append(d.dirs(TypeSkill), d.dirs(TypeRule)...) {
+		if !slices.Contains(out, dir) {
+			out = append(out, dir)
+		}
 	}
-	return []string{dc.d.SkillsDir, dc.d.RulesDir}
+	return out
+}
+
+// relDests are a resource's destinations, project relative, as one message
+// fragment.
+func (d *Descriptor) relDests(res Resource) string {
+	var out []string
+	for _, dest := range d.dests(res) {
+		out = append(out, rel(d.Root, dest))
+	}
+	return strings.Join(out, ", ")
 }
 
 // sources are the distinct sources the descriptor declares, in a stable order:

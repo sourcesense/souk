@@ -648,13 +648,15 @@ func stillRequired(d *Descriptor, names []string) error {
 			if named(res.Name) {
 				continue
 			}
-			m, _ := readManifest(d.dest(res))
-			for _, dep := range m.dependencies() {
-				if named(dep) {
-					return errf(ExitConfig, "plugin-required",
-						"plugin %q is required by plugin %q, which stays installed\n"+
-							"         -> souk plugins rm %s %s   (remove both)",
-						dep, res.Name, res.Name, dep)
+			for _, dest := range d.dests(res) {
+				m, _ := readManifest(dest)
+				for _, dep := range m.dependencies() {
+					if named(dep) {
+						return errf(ExitConfig, "plugin-required",
+							"plugin %q is required by plugin %q, which stays installed\n"+
+								"         -> souk plugins rm %s %s   (remove both)",
+							dep, res.Name, res.Name, dep)
+					}
 				}
 			}
 		}

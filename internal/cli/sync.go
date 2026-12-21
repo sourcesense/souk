@@ -6,6 +6,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -414,24 +415,22 @@ func changedRows(rows []SyncRow) int {
 // not one - souk never materialises that shape, so it is the project's own rule
 // and none of souk's business.
 func destinations(d *Descriptor, typ string) []managed {
-	dir := d.SkillsDir
-	if typ == TypeRule {
-		dir = d.RulesDir
-	}
-	root := filepath.Join(d.Root, filepath.FromSlash(dir))
-	entries, _ := os.ReadDir(root)
 	var out []managed
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
+	for _, dir := range d.dirs(typ) {
+		root := filepath.Join(d.Root, filepath.FromSlash(dir))
+		entries, _ := os.ReadDir(root)
+		for _, e := range entries {
+			if !e.IsDir() {
+				continue
+			}
+			m := managed{name: e.Name(), typ: typ, dest: filepath.Join(root, e.Name())}
+			// A directory carrying a plugin.json is a plugin to Claude Code, and so
+			// to souk: the type an orphan is reported and declared unmanaged as.
+			if typ == TypeSkill && hasPluginManifest(m.dest) {
+				m.typ = TypePlugin
+			}
+			out = append(out, m)
 		}
-		m := managed{name: e.Name(), typ: typ, dest: filepath.Join(root, e.Name())}
-		// A directory carrying a plugin.json is a plugin to Claude Code, and so
-		// to souk: the type an orphan is reported and declared unmanaged as.
-		if typ == TypeSkill && hasPluginManifest(m.dest) {
-			m.typ = TypePlugin
-		}
-		out = append(out, m)
 	}
 	return out
 }
@@ -466,8 +465,23 @@ func (s *syncer) materialise(res Resource) (LockEntry, error) {
 	}
 	entry.Resolved = resolved
 
-	dest := s.d.dest(res)
-	cur, curErr := readResource(s.d, res)
+	dests := s.d.dests(res)
+	curs := make([]tree, len(dests))
+	curErrs := make([]error, len(dests))
+	for i, dest := range dests {
+		curs[i], curErrs[i] = readAt(s.d, res, dest)
+	}
+	// aligned says every destination carries digest; anyPresent that one of
+	// them carries something at all.
+	aligned := func(digest string) bool {
+		for i := range dests {
+			if curErrs[i] != nil || curs[i].digest() != digest {
+				return false
+			}
+		}
+		return true
+	}
+	anyPresent := slices.ContainsFunc(curErrs, func(err error) bool { return err == nil })
 	// A destination that already carries the tree the previous lock hashed at
 	// exactly this pin is aligned, and an aligned tree never touches the
 	// network: the pin is a sha, so the tree behind it cannot have changed.
@@ -476,7 +490,7 @@ func (s *syncer) materialise(res Resource) (LockEntry, error) {
 	// says nothing about the resources that are still owed. --frozen is not one
 	// of them - it materialises exactly the lock, and the lock is the managed
 	// zone.
-	if pinned := s.pinned(res, entry); pinned != "" && curErr == nil && cur.digest() == pinned &&
+	if pinned := s.pinned(res, entry); pinned != "" && aligned(pinned) &&
 		(res.Type != TypeBundle || s.mode.check || s.mode.dryRun || s.mode.frozen) {
 		entry.Digest = pinned
 		s.rows = append(s.rows, SyncRow{res.Name, res.Type, ActionUnchanged})
@@ -487,7 +501,7 @@ func (s *syncer) materialise(res Resource) (LockEntry, error) {
 	// holds now. A path registry is committed, so reading it costs nothing.
 	if s.mode.check && !res.Source.IsPath() {
 		action := ActionCreated
-		if curErr == nil {
+		if anyPresent {
 			action = ActionUpdated
 		}
 		s.rows = append(s.rows, SyncRow{res.Name, res.Type, action})
@@ -501,8 +515,8 @@ func (s *syncer) materialise(res Resource) (LockEntry, error) {
 
 	action := ActionCreated
 	switch {
-	case curErr != nil:
-	case cur.digest() == entry.Digest:
+	case !anyPresent:
+	case aligned(entry.Digest):
 		action = ActionUnchanged
 		// A bundle whose managed zone is aligned is still planned: the digest
 		// does not see the seed zone, and a resource is judged missing or not
@@ -519,11 +533,15 @@ func (s *syncer) materialise(res Resource) (LockEntry, error) {
 		// check owes the user the one that diverged.
 		if s.mode.check && action != ActionUnchanged {
 			zone, _ := bundleZones(t, res.Name)
-			s.notes = append(s.notes, driftNotes(cur, zone)...)
+			s.notes = append(s.notes, driftNotes(curs[0], zone)...)
 		}
 		s.writes = append(s.writes, s.d.bundleWrites(res, t, action == ActionUnchanged)...)
 	} else {
-		s.writes = append(s.writes, pending{dest: dest, tree: t, prune: dest})
+		for i, dest := range dests {
+			if curErrs[i] != nil || curs[i].digest() != entry.Digest {
+				s.writes = append(s.writes, pending{dest: dest, tree: t, prune: dest})
+			}
+		}
 	}
 	s.rows = append(s.rows, SyncRow{res.Name, res.Type, action})
 	return entry, nil
@@ -707,37 +725,58 @@ func (s *syncer) resolve(src Source, ref string) (string, error) {
 // carries the rule `.claude/` already carries - do not edit what is under it.
 const BundlesDir = ".souk/bundles"
 
-// treeRoot is the directory a resource's materialised tree is rooted at: the
-// destination itself for a skill or a rule, and `.souk/bundles` for a bundle,
-// whose managed zone is two directories deep under one root.
-func (d *Descriptor) treeRoot(res Resource) string {
+// treeRoot is the directory a resource's materialised tree at dest is rooted
+// at: dest itself for a skill or a rule, and `.souk/bundles` for a bundle, whose
+// managed zone is two directories deep under one root.
+func (d *Descriptor) treeRoot(res Resource, dest string) string {
 	if res.Type == TypeBundle {
 		return filepath.Join(d.Root, filepath.FromSlash(BundlesDir))
 	}
-	return d.dest(res)
+	return dest
 }
 
-// dest is where a resource is materialised: a directory for a skill or a
-// plugin, a single `.md` file for a rule, the installed taskfile for a bundle - the file that
-// stands for it, the way the directory stands for a skill.
-func (d *Descriptor) dest(res Resource) string {
-	switch res.Type {
+// dirs are the project-relative directories a type is materialised into: one
+// per destination, every caller works from the list. A bundle has none: its
+// tree lives under BundlesDir.
+func (d *Descriptor) dirs(typ string) []string {
+	switch typ {
 	case TypeRule:
-		return filepath.Join(d.Root, filepath.FromSlash(d.RulesDir), res.Name)
+		return []string{d.RulesDir}
 	case TypeBundle:
-		return filepath.Join(d.Root, filepath.FromSlash(BundlesDir), "includes", "Taskfile."+res.Name+".yaml")
+		return nil
 	}
-	return filepath.Join(d.Root, filepath.FromSlash(d.SkillsDir), res.Name)
+	return []string{d.SkillsDir}
 }
 
-// readResource reads what is already at the destination as a materialised tree,
-// so its digest can be compared with the one the source yields. For a bundle
-// that is the managed zone alone, which is all the lock ever knows about.
-func readResource(d *Descriptor, res Resource) (tree, error) {
+// dests are where a resource is materialised: a directory for a skill or a
+// plugin, a single `.md` file for a rule, in each of its type's directories; the
+// installed taskfile for a bundle - the file that stands for it, the way the
+// directory stands for a skill.
+func (d *Descriptor) dests(res Resource) []string {
 	if res.Type == TypeBundle {
-		return readBundleManaged(d.treeRoot(res), res.Name)
+		return []string{filepath.Join(d.Root, filepath.FromSlash(BundlesDir), "includes", "Taskfile."+res.Name+".yaml")}
 	}
-	return readTree(d.dest(res))
+	var out []string
+	for _, dir := range d.dirs(res.Type) {
+		out = append(out, filepath.Join(d.Root, filepath.FromSlash(dir), res.Name))
+	}
+	return out
+}
+
+// readResource reads the resource's first destination: the copy a contribution
+// and a manifest are read from.
+func readResource(d *Descriptor, res Resource) (tree, error) {
+	return readAt(d, res, d.dests(res)[0])
+}
+
+// readAt reads what is already at one destination as a materialised tree, so
+// its digest can be compared with the one the source yields. For a bundle that
+// is the managed zone alone, which is all the lock ever knows about.
+func readAt(d *Descriptor, res Resource, dest string) (tree, error) {
+	if res.Type == TypeBundle {
+		return readBundleManaged(d.treeRoot(res, dest), res.Name)
+	}
+	return readTree(dest)
 }
 
 // digestOf is the digest the lock records for a materialised tree: the whole
