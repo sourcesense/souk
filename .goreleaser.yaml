@@ -15,7 +15,7 @@ builds:
     flags:
       - -trimpath
     ldflags:
-      - -s -w -X github.com/sourcesense/souk/v2/internal/cli.Version={{.Version}}
+      - -s -w -X github.com/sourcesense/souk/v3/internal/cli.Version={{.Version}}
     goos: [darwin, linux, windows]
     goarch: [amd64, arm64]
 

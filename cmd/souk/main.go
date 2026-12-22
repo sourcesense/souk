@@ -3,7 +3,7 @@ package main
 import (
 	"os"
 
-	"github.com/sourcesense/souk/v2/internal/cli"
+	"github.com/sourcesense/souk/v3/internal/cli"
 )
 
 func main() {

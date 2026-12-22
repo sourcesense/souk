@@ -20,7 +20,7 @@ linux and windows and updates the formula in the public tap `sourcesense/homebre
 | Step | What it does |
 | --- | --- |
 | `task check` | gofmt, `go mod tidy -diff`, vet, tests. A failure stops the release. |
-| GoReleaser build | Builds `souk` for `darwin`, `linux` and `windows` on `amd64` and `arm64`, with the version from the tag stamped in via `-ldflags -X github.com/sourcesense/souk/v2/internal/cli.Version=2.0.1`. |
+| GoReleaser build | Builds `souk` for `darwin`, `linux` and `windows` on `amd64` and `arm64`, with the version from the tag stamped in via `-ldflags -X github.com/sourcesense/souk/v3/internal/cli.Version=2.0.1`. |
 | GoReleaser archives | One `tar.gz` per platform (`zip` on windows) and `checksums.txt`. |
 | GitHub Release | Uploads the archives and checksums to the release for the tag, with a changelog from the commits. |
 | Homebrew tap | Writes `Formula/souk.rb` in `sourcesense/homebrew-tap` with the new version, URLs and sha256, and commits `souk v2.0.1`. |

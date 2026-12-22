@@ -7,7 +7,7 @@ import (
 
 // Version is what `generated_by` records in the lockfile. Release builds
 // override it with
-// -ldflags "-X github.com/sourcesense/souk/v2/internal/cli.Version=1.2.0".
+// -ldflags "-X github.com/sourcesense/souk/v3/internal/cli.Version=1.2.0".
 var Version = "dev"
 
 // DescriptorName is the file whose presence marks the project root.

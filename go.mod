@@ -1,4 +1,4 @@
-module github.com/sourcesense/souk/v2
+module github.com/sourcesense/souk/v3
 
 go 1.26.0
 
