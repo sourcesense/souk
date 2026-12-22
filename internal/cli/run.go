@@ -62,7 +62,7 @@ var commands = map[string]command{
 	"bundles":    {summary: "add, remove or list declared bundles", subs: bundleSubcommands, run: runBundles},
 	"presets":    {summary: "apply a preset, or list what the registries publish", subs: presetSubcommands, run: runPresets},
 	"registry":   {summary: "list, add or remove registry aliases", subs: registrySubcommands, run: runRegistry},
-	"harnesses":  {summary: "list, add or remove this machine's harnesses", subs: harnessesSubcommands, run: runHarnesses},
+	"harness":    {summary: "show or switch this machine's harness", subs: harnessSubcommands, run: runHarness},
 	"version":    {summary: "print the version, also available as --version", run: runVersion},
 	"completion": {summary: "print the shell completion script for zsh, bash or fish", args: "<zsh|bash|fish>", run: runCompletion},
 }

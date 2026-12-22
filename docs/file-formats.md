@@ -18,7 +18,7 @@ version: 1                      # the only version this build understands
 
 # Where a bundle seeds the files the project is then free to edit, relative to
 # the project root; optional, this is the default. It is not a managed
-# destination: skills, plugins and rules go where the machine's harnesses read
+# destination: skills, plugins and rules go where the machine's harness reads
 # them (.souk/local.yaml).
 resources_dir: resources
 
@@ -141,7 +141,7 @@ is served from that URL on the `main` branch, which carries no version, so the c
 the descriptor. An editor with yaml-language-server validates the file as you type.
 
 **What is committed** is decided by the descriptor alone, so `.gitignore` is the same on every
-machine whatever its harnesses. `sync` keeps a block between `# souk:begin` and `# souk:end` in
+machine whatever its harness. `sync` keeps a block between `# souk:begin` and `# souk:end` in
 `.gitignore` that lists:
 
 - for every resource not committed, its path in every directory souk can write for any harness:
@@ -151,7 +151,7 @@ machine whatever its harnesses. `sync` keeps a block between `# souk:begin` and 
 - `/.souk/local.yaml`.
 
 A committed resource is written into the directories covering `commit_harnesses` on every machine,
-whether or not the machine's own harnesses include them, so an environment that never runs souk
+whatever the machine's own harness, so an environment that never runs souk
 finds it in the clone. Bundles are always committed: `.souk/bundles/` and the `Taskfile.yaml` block
 take no `commit:`.
 
@@ -197,7 +197,7 @@ $ souk status
 souk: error: souk.yaml: skill "alpha" is declared unmanaged and installed from github.com/acme/claude-registry; a resource is one or the other, so remove one of the two
 ```
 
-`skills/<name>` protects `<name>` in every skill directory of every harness on the machine, and
+`skills/<name>` protects `<name>` in every skill directory of every harness, and
 `rules/<name>` and `plugins/<name>` likewise.
 
 When the day comes that other projects want it, the move is the ordinary one: push the directory to
@@ -206,17 +206,21 @@ nothing is committed twice.
 
 ## .souk/local.yaml
 
-The machine's **harnesses**: the coding-agent applications souk writes resources for. Optional and never
+The machine's **harness**: the coding-agent application souk writes resources for. Optional and never
 committed (`/.souk/local.yaml` is always a line of the `.gitignore` block); absent or empty means
-`harnesses: [claude]`. `souk harnesses add|rm` edit it; its only key is `harnesses`.
+`harness: claude`. `souk harness use` writes it; its only key is `harness`, one name of the table:
 
 ```yaml
-harnesses:
-  - claude
-  - codex
-  - name: mine                  # a custom harness names its own directories
-    skills: tools/skills
-    rules: tools/rules          # optional; without it, rules are skipped for this harness
+harness: codex
+```
+
+A custom harness names its own directories:
+
+```yaml
+harness:
+  name: mine
+  skills: tools/skills
+  rules: tools/rules            # optional; without it, rules are skipped
 ```
 
 | Name | Skill directories it reads (project) | Skill directories it reads (home) | Rules | Plugins |
@@ -233,16 +237,17 @@ harnesses:
 `sync` writes into the project directories; `doctor` reads the home ones to report a resource
 installed at user level too.
 
-- A skill is written into the fewest directories that cover every harness of the machine, ties
-  going to `.agents/skills`, then `.claude/skills`: `[claude]` writes `.claude/skills`, `[codex]`
-  and `[opencode]` write `.agents/skills`, `[claude, opencode]` writes `.claude/skills`,
-  `[claude, codex]` writes both.
+- A skill is written into one directory the machine's harness reads: `.claude/skills` for `claude`,
+  `.agents/skills` for every other harness of the table.
+- A committed skill is also written into the fewest directories that cover `commit_harnesses`, ties
+  going to `.agents/skills`, then `.claude/skills`: `[claude]` and `[claude, opencode]` write
+  `.claude/skills`, `[opencode]` writes `.agents/skills`, `[claude, codex]` writes both.
 - A plugin is written only for `claude`, at `.claude/skills/<name>/`.
 - A rule is written only for `claude`, at `.claude/rules/<name>/`, and for a custom harness with
   `rules:`.
 
-Every resource a harness skips is one line of `sync`, and an info line of `doctor`. A resource
-skipped by every harness of the machine is still resolved and locked, never written:
+Every resource the harness skips is one line of `sync`, and an info line of `doctor`. It is still
+resolved and locked:
 
 ```console
 $ souk sync
@@ -257,8 +262,8 @@ A custom harness's paths depend on the machine, so they go into a marked block o
 ```console
 $ souk sync
 updated block .git/info/exclude
-updated skill changelog
-updated rule commit-style
+created skill changelog
+created rule commit-style
 skipped plugin polaris-quality for mine: mine does not load Claude Code plugins
 
 $ tail -4 .git/info/exclude
@@ -364,8 +369,8 @@ reports it in place of its entries, and the browser still opens.
 
 A **plugin** is a directory carrying `.claude-plugin/plugin.json`, wherever it sits in a registry,
 the registry's root included. It is a resource: `souk plugins add` installs it under
-`.claude/skills/<name>/`, `<name>` being the `name` in its `plugin.json`, when `claude` is among the
-machine's harnesses; every other harness skips it. Claude Code loads a
+`.claude/skills/<name>/`, `<name>` being the `name` in its `plugin.json`, when the machine's
+harness is `claude`; every other harness skips it. Claude Code loads a
 directory there that carries a `plugin.json` as a plugin at session start, with everything it
 carries: skills, hooks, mods, MCP servers, agents, commands. Nothing is written to
 `.claude/settings.json` or `.mcp.json`.
@@ -813,7 +818,7 @@ A bundle's digest covers **only its managed zone** — `includes/Taskfile.<name>
 why an edited resource can never be reported as drift. `resources_dir` itself is not pinned either:
 it is not a managed destination, so there is no tree to move when it changes.
 
-The lock records no destination, so it is the same on every machine, whatever its harnesses.
+The lock records no destination, so it is the same on every machine, whatever its harness.
 
 Credentials never reach the lock: URLs are canonicalised to `host/path` first, which is why a
 `file://` source appears as a bare path.

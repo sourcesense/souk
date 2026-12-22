@@ -130,10 +130,8 @@ func completions(words []string) []string {
 		out = slices.Sorted(maps.Keys(completionScripts))
 	case name == "registry" && verb == "rm":
 		out = declaredAliases(g)
-	case name == "harnesses" && verb == "add":
+	case name == "harness" && verb == "use":
 		out = harnessNames()
-	case name == "harnesses" && verb == "rm":
-		out = machineHarnesses(g)
 	case groupTypes[name] != "" && nameVerbs[verb]:
 		out = declaredNames(g, groupTypes[name])
 	}
@@ -173,18 +171,6 @@ func declaredNames(g Globals, typ string) []string {
 		}
 	}
 	slices.Sort(out)
-	return out
-}
-
-func machineHarnesses(g Globals) []string {
-	d, err := loadProject(g)
-	if err != nil {
-		return nil
-	}
-	var out []string
-	for _, h := range d.Harnesses {
-		out = append(out, h.name)
-	}
 	return out
 }
 

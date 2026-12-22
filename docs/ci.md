@@ -168,8 +168,8 @@ souk: error: souk.lock does not match souk.yaml: + skill release-notes
 
 Use it in a job that needs the artefacts actually present and must not be at the mercy of a branch
 that moved since the lock was written — a release build, a container image, an agent run. In a fresh
-clone it writes every managed resource that is not committed, for the harnesses of the machine
-(`[claude]` without a `.souk/local.yaml`):
+clone it writes every managed resource that is not committed, for the harness of the machine
+(`claude` without a `.souk/local.yaml`):
 
 ```console
 $ git clone -q souk-demo ci && cd ci

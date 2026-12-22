@@ -35,7 +35,7 @@ func present(t *testing.T, parts ...string) {
 // there once and nothing lands under `.claude/`.
 func TestOpencodeAloneGetsTheSkillOnceUnderAgents(t *testing.T) {
 	dir := localProject(t, localDefault+"skills:\n  - source: default\n    include: [skills/alpha]\n", harnessFiles())
-	writeLocal(t, dir, "harnesses: [opencode]\n")
+	writeLocal(t, dir, "harness: opencode\n")
 	syncOK(t, dir)
 	present(t, dir, ".agents/skills/alpha/SKILL.md")
 	absent(t, dir, ".claude")
@@ -61,42 +61,38 @@ func TestWithoutLocalYAMLSyncWritesForClaudeAndIgnoresEveryWritableCopy(t *testi
 	}
 }
 
-// Scenario 2: adding codex writes the skill to `.agents/skills` too, skips the
+// Scenario 2: switching to codex moves the skill to `.agents/skills`, skips the
 // rule with a line, and moves neither the lock nor `.gitignore`.
-func TestAddingCodexWritesTheSkillTwiceAndSkipsTheRule(t *testing.T) {
+func TestSwitchingToCodexMovesTheSkillAndSkipsTheRule(t *testing.T) {
 	dir := localProject(t, harnessDescriptor, harnessFiles())
 	syncOK(t, dir)
 	lock, ignore := readFile(t, dir, LockName), readFile(t, dir, GitignoreName)
-	writeLocal(t, dir, "harnesses: [claude, codex]\n")
+	mustRun(t, "-C", dir, "harness", "use", "codex")
 	out := mustRun(t, "-C", dir, "sync")
-	present(t, dir, ".claude/skills/alpha/SKILL.md")
 	present(t, dir, ".agents/skills/alpha/SKILL.md")
-	present(t, dir, ".claude/rules/golang/golang.md")
-	if !strings.Contains(out, "skipped rule golang for codex: codex does not load rules") {
-		t.Fatalf("no skipped line:\n%s", out)
-	}
-	if strings.Contains(out, "for claude") {
-		t.Fatalf("claude skipped something:\n%s", out)
+	absent(t, dir, ".claude/skills/alpha")
+	absent(t, dir, ".claude/rules/golang")
+	for _, want := range []string{
+		"skipped rule golang for codex: codex does not load rules",
+		"deleted skill .claude/skills/alpha", "deleted rule .claude/rules/golang",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("sync lacks %q:\n%s", want, out)
+		}
 	}
 	if readFile(t, dir, LockName) != lock || readFile(t, dir, GitignoreName) != ignore {
-		t.Fatal("the lock or .gitignore changed with the harnesses")
+		t.Fatal("the lock or .gitignore changed with the harness")
 	}
-}
-
-// Scenario 4: claude and opencode share `.claude/skills`: one copy.
-func TestClaudeAndOpencodeShareOneCopy(t *testing.T) {
-	dir := localProject(t, localDefault+"skills:\n  - source: default\n    include: [skills/alpha]\n", harnessFiles())
-	writeLocal(t, dir, "harnesses: [claude, opencode]\n")
-	syncOK(t, dir)
-	present(t, dir, ".claude/skills/alpha/SKILL.md")
-	absent(t, dir, ".agents")
+	if code, _, errOut := run(t, "-C", dir, "sync", "--check"); code != ExitOK {
+		t.Fatalf("check after sync: exit = %d (%q)", code, errOut)
+	}
 }
 
 // Scenario 5: codex loads no plugin: nothing is written, the plugin is still
 // locked, and sync says why.
 func TestAPluginIsSkippedForCodexButLocked(t *testing.T) {
 	dir := pluginProject(t, localDefault+"plugins:\n  - source: default\n    include: [plugins/quality]\n")
-	writeLocal(t, dir, "harnesses: [codex]\n")
+	writeLocal(t, dir, "harness: codex\n")
 	out := mustRun(t, "-C", dir, "sync")
 	absent(t, dir, ".claude")
 	absent(t, dir, ".agents")
@@ -108,7 +104,7 @@ func TestAPluginIsSkippedForCodexButLocked(t *testing.T) {
 	}
 }
 
-// The lock is the same whatever the machine's harnesses.
+// The lock is the same whatever the machine's harness.
 func TestTheLockIsTheSameOnEveryMachine(t *testing.T) {
 	desc := harnessDescriptor + "plugins:\n  - source: default\n    include: [plugins/quality]\n"
 	files := pluginFiles()
@@ -116,7 +112,7 @@ func TestTheLockIsTheSameOnEveryMachine(t *testing.T) {
 		files[k] = v
 	}
 	var locks []string
-	for _, local := range []string{"", "harnesses: [codex]\n", "harnesses: [cursor, gemini]\n"} {
+	for _, local := range []string{"", "harness: codex\n", "harness: gemini\n"} {
 		dir := localProject(t, desc, files)
 		if local != "" {
 			writeLocal(t, dir, local)
@@ -132,7 +128,7 @@ func TestTheLockIsTheSameOnEveryMachine(t *testing.T) {
 // Scenario 9: an unknown harness fails every command, naming the valid ones.
 func TestAnUnknownHarnessFailsEveryCommand(t *testing.T) {
 	dir := localProject(t, harnessDescriptor, harnessFiles())
-	writeLocal(t, dir, "harnesses: [kiro]\n")
+	writeLocal(t, dir, "harness: kiro\n")
 	for _, args := range [][]string{{"sync"}, {"status"}, {"doctor"}, {"skills", "ls"}} {
 		code, _, errOut := run(t, append([]string{"-C", dir}, args...)...)
 		if code != ExitConfig {
@@ -149,9 +145,19 @@ func TestAnUnknownHarnessFailsEveryCommand(t *testing.T) {
 // An unknown key in `.souk/local.yaml` is refused like an unknown harness.
 func TestAnUnknownKeyInLocalYAMLIsRefused(t *testing.T) {
 	dir := localProject(t, harnessDescriptor, harnessFiles())
-	writeLocal(t, dir, "harness: [codex]\n")
+	writeLocal(t, dir, "target: codex\n")
 	code, _, errOut := run(t, "-C", dir, "sync")
-	if code != ExitConfig || !strings.Contains(errOut, `"harness"`) {
+	if code != ExitConfig || !strings.Contains(errOut, `"target"`) {
+		t.Fatalf("exit = %d (%q)", code, errOut)
+	}
+}
+
+// A machine has one harness: a list is refused.
+func TestAListOfHarnessesIsRefused(t *testing.T) {
+	dir := localProject(t, harnessDescriptor, harnessFiles())
+	writeLocal(t, dir, "harness: [claude, codex]\n")
+	code, _, errOut := run(t, "-C", dir, "sync")
+	if code != ExitConfig || !strings.Contains(errOut, "harness must be one name") {
 		t.Fatalf("exit = %d (%q)", code, errOut)
 	}
 }
@@ -159,7 +165,7 @@ func TestAnUnknownKeyInLocalYAMLIsRefused(t *testing.T) {
 // Scenario 11: an unmanaged skill is spared in every skill directory.
 func TestPruneSparesAnUnmanagedSkillInEveryHarnessDirectory(t *testing.T) {
 	dir := localProject(t, localDefault+"unmanaged: [skills/mine]\n", harnessFiles())
-	writeLocal(t, dir, "harnesses: [claude, codex]\n")
+	writeLocal(t, dir, "harness: codex\n")
 	writeAt(t, dir, ".claude/skills/mine/SKILL.md", "---\nname: mine\ndescription: m\n---\n")
 	writeAt(t, dir, ".agents/skills/mine/SKILL.md", "---\nname: mine\ndescription: m\n---\n")
 	writeAt(t, dir, ".agents/skills/stray/SKILL.md", "---\nname: stray\ndescription: s\n---\n")
@@ -172,9 +178,11 @@ func TestPruneSparesAnUnmanagedSkillInEveryHarnessDirectory(t *testing.T) {
 // A resource that leaves the descriptor is deleted from every directory it
 // was written to.
 func TestARemovedSkillIsDeletedFromEveryCopy(t *testing.T) {
-	dir := localProject(t, localDefault+"skills:\n  - source: default\n    include: [skills/alpha]\n", harnessFiles())
-	writeLocal(t, dir, "harnesses: [claude, codex]\n")
+	dir := localProject(t, localDefault+"commit: true\nskills:\n  - source: default\n    include: [skills/alpha]\n", harnessFiles())
+	writeLocal(t, dir, "harness: codex\n")
 	syncOK(t, dir)
+	present(t, dir, ".claude/skills/alpha")
+	present(t, dir, ".agents/skills/alpha")
 	rewriteDescriptor(t, dir, localDefault)
 	out := mustRun(t, "-C", dir, "sync")
 	absent(t, dir, ".claude/skills/alpha")
@@ -220,7 +228,7 @@ func TestSkillsDirFailsEveryCommandShowingTheCustomHarness(t *testing.T) {
 		if code != ExitConfig {
 			t.Fatalf("%v: exit = %d (%q)", args, code, errOut)
 		}
-		want := "harnesses:\n  - name: custom\n    skills: .agents/skills\n    rules: .claude/rules\n"
+		want := "harness:\n  name: custom\n  skills: .agents/skills\n  rules: .claude/rules\n"
 		if !strings.Contains(errOut, ".souk/local.yaml") || !strings.Contains(errOut, want) {
 			t.Fatalf("%v: %q lacks the custom harness %q", args, errOut, want)
 		}
@@ -251,7 +259,7 @@ func TestACustomHarnessIsExcludedLocallyNotIgnored(t *testing.T) {
 	dir := localProject(t, harnessDescriptor, harnessFiles())
 	gitInit(t, dir)
 	writeAt(t, dir, ".git/info/exclude", "*.swp\n")
-	writeLocal(t, dir, "harnesses:\n  - claude\n  - name: mine\n    skills: tools/skills\n")
+	writeLocal(t, dir, "harness:\n  name: mine\n  skills: tools/skills\n")
 	out := mustRun(t, "-C", dir, "sync")
 	present(t, dir, "tools/skills/alpha/SKILL.md")
 	absent(t, dir, "tools/rules")
@@ -269,7 +277,7 @@ func TestACustomHarnessIsExcludedLocallyNotIgnored(t *testing.T) {
 		t.Fatalf("check after sync: exit = %d (%q)", code, errOut)
 	}
 
-	writeLocal(t, dir, "harnesses:\n  - name: mine\n    skills: tools/skills\n    rules: tools/rules\n")
+	writeLocal(t, dir, "harness:\n  name: mine\n  skills: tools/skills\n  rules: tools/rules\n")
 	mustRun(t, "-C", dir, "sync")
 	present(t, dir, "tools/rules/golang/golang.md")
 	want = "*.swp\n# souk:begin - generated by souk, do not edit\n/tools/rules/golang/\n/tools/skills/alpha/\n# souk:end\n"
@@ -277,7 +285,7 @@ func TestACustomHarnessIsExcludedLocallyNotIgnored(t *testing.T) {
 		t.Fatalf("exclude =\n%s\nwant\n%s", got, want)
 	}
 
-	writeLocal(t, dir, "harnesses: [claude]\n")
+	writeLocal(t, dir, "harness: claude\n")
 	mustRun(t, "-C", dir, "sync")
 	if got := readFile(t, dir, ".git/info/exclude"); got != "*.swp\n" {
 		t.Fatalf("exclude after removing the harness = %q", got)
@@ -288,7 +296,7 @@ func TestACustomHarnessIsExcludedLocallyNotIgnored(t *testing.T) {
 // too.
 func TestARemovedSkillIsDeletedFromACustomDirectory(t *testing.T) {
 	dir := localProject(t, localDefault+"skills:\n  - source: default\n    include: [skills/alpha]\n", harnessFiles())
-	writeLocal(t, dir, "harnesses:\n  - name: mine\n    skills: tools/skills\n")
+	writeLocal(t, dir, "harness:\n  name: mine\n  skills: tools/skills\n")
 	syncOK(t, dir)
 	present(t, dir, "tools/skills/alpha/SKILL.md")
 	rewriteDescriptor(t, dir, localDefault)
@@ -300,11 +308,11 @@ func TestARemovedSkillIsDeletedFromACustomDirectory(t *testing.T) {
 // skills, or when a directory leaves the project.
 func TestABadCustomHarnessIsRefused(t *testing.T) {
 	for _, body := range []string{
-		"harnesses:\n  - name: codex\n    skills: tools/skills\n",
-		"harnesses:\n  - name: mine\n",
-		"harnesses:\n  - name: mine\n    skills: /abs\n",
-		"harnesses:\n  - name: mine\n    skills: tools/skills\n    rules: ../outside\n",
-		"harnesses:\n  - name: mine\n    skills: tools/skills\n    plugins: x\n",
+		"harness:\n  name: codex\n  skills: tools/skills\n",
+		"harness:\n  name: mine\n",
+		"harness:\n  name: mine\n  skills: /abs\n",
+		"harness:\n  name: mine\n  skills: tools/skills\n  rules: ../outside\n",
+		"harness:\n  name: mine\n  skills: tools/skills\n  plugins: x\n",
 	} {
 		dir := localProject(t, harnessDescriptor, harnessFiles())
 		writeLocal(t, dir, body)
@@ -314,19 +322,22 @@ func TestABadCustomHarnessIsRefused(t *testing.T) {
 	}
 }
 
-// `harnesses ls` shows a custom harness with its own directories, and
-// `harnesses add` keeps it in the file.
-func TestHarnessesCommandsKeepACustomHarness(t *testing.T) {
+// `harness ls` shows a custom harness with its own directories, and `harness
+// use` refuses to delete its definition.
+func TestHarnessCommandsKeepACustomHarness(t *testing.T) {
 	dir := localProject(t, harnessDescriptor, harnessFiles())
-	writeLocal(t, dir, "harnesses:\n  - name: mine\n    skills: tools/skills\n    rules: tools/rules\n")
-	out := mustRun(t, "-C", dir, "harnesses", "ls")
-	for _, want := range []string{"mine", "tools/skills", "tools/rules"} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("ls lacks %q:\n%s", want, out)
+	body := "harness:\n  name: mine\n  skills: tools/skills\n  rules: tools/rules\n"
+	writeLocal(t, dir, body)
+	if out := mustRun(t, "-C", dir, "harness", "ls"); !strings.Contains(out, "* mine: tools/skills, tools/rules") {
+		t.Fatalf("ls:\n%s", out)
+	}
+	mustRun(t, "-C", dir, "harness", "use", "mine")
+	for _, name := range []string{"codex", "claude"} {
+		if code, _, errOut := run(t, "-C", dir, "harness", "use", name); code != ExitConfig || !strings.Contains(errOut, `"mine"`) {
+			t.Fatalf("use %s: exit = %d (%q)", name, code, errOut)
 		}
 	}
-	mustRun(t, "-C", dir, "harnesses", "add", "codex")
-	if got := readFile(t, dir, LocalName); !strings.Contains(got, "skills: tools/skills") || !strings.Contains(got, "codex") {
+	if got := readFile(t, dir, LocalName); got != body {
 		t.Fatalf("local.yaml = %q", got)
 	}
 }
@@ -353,13 +364,13 @@ func TestCommitHarnessesDefaultsToClaudeAndRefusesCustomOrUnknown(t *testing.T) 
 }
 
 // Scenario 6: a committed skill is written for commit_harnesses whatever the
-// machine's harnesses, those copies are not ignored, and .gitignore does not
+// machine's harness, those copies are not ignored, and .gitignore does not
 // depend on the machine.
 func TestACommittedSkillIsWrittenForCommitHarnessesOnEveryMachine(t *testing.T) {
 	desc := localDefault + "commit_harnesses: [claude, codex]\nskills:\n  - source: default\n    include: [skills/alpha]\n    commit: true\n"
 	dir := localProject(t, desc, harnessFiles())
 	gitInit(t, dir)
-	writeLocal(t, dir, "harnesses: [cursor]\n")
+	writeLocal(t, dir, "harness: cursor\n")
 	syncOK(t, dir)
 	present(t, dir, ".claude/skills/alpha/SKILL.md")
 	present(t, dir, ".agents/skills/alpha/SKILL.md")
@@ -376,17 +387,17 @@ func TestACommittedSkillIsWrittenForCommitHarnessesOnEveryMachine(t *testing.T) 
 	ignore := readFile(t, dir, GitignoreName)
 
 	other := localProject(t, desc, harnessFiles())
-	writeLocal(t, other, "harnesses: [claude]\n")
+	writeLocal(t, other, "harness: claude\n")
 	syncOK(t, other)
 	if got := readFile(t, other, GitignoreName); got != ignore {
-		t.Fatalf(".gitignore with [claude] =\n%s\nwith [cursor]\n%s", got, ignore)
+		t.Fatalf(".gitignore with claude =\n%s\nwith cursor\n%s", got, ignore)
 	}
 }
 
 // Copies of a committed resource outside commit_harnesses are ignored.
 func TestACommittedSkillIsIgnoredOutsideCommitHarnesses(t *testing.T) {
 	dir := localProject(t, localDefault+"skills:\n  - source: default\n    include: [skills/alpha]\n    commit: true\n", harnessFiles())
-	writeLocal(t, dir, "harnesses: [codex]\n")
+	writeLocal(t, dir, "harness: codex\n")
 	syncOK(t, dir)
 	present(t, dir, ".claude/skills/alpha/SKILL.md")
 	present(t, dir, ".agents/skills/alpha/SKILL.md")
@@ -399,14 +410,14 @@ func TestACommittedSkillIsIgnoredOutsideCommitHarnesses(t *testing.T) {
 	}
 }
 
-// A copy written for a newly added harness is created, not updated; editing
-// an existing copy is still an update.
+// A copy written for the harness just switched to is created, not updated;
+// editing an existing copy is still an update.
 func TestANewHarnessCopyIsReportedCreated(t *testing.T) {
 	dir := localProject(t, alphaDescriptor, harnessFiles())
 	syncOK(t, dir)
-	writeLocal(t, dir, "harnesses: [claude, codex]\n")
+	writeLocal(t, dir, "harness: codex\n")
 	if out := mustRun(t, "-C", dir, "sync"); !strings.Contains(out, "created skill alpha") {
-		t.Fatalf("sync after adding codex:\n%s", out)
+		t.Fatalf("sync after switching to codex:\n%s", out)
 	}
 	writeAt(t, dir, AgentsSkillsDir+"/alpha/SKILL.md", "edited\n")
 	if out := mustRun(t, "-C", dir, "sync"); !strings.Contains(out, "updated skill alpha") {
@@ -414,38 +425,13 @@ func TestANewHarnessCopyIsReportedCreated(t *testing.T) {
 	}
 }
 
-// Going from [claude, codex] to [cursor], sync deletes the copies this machine
-// no longer writes - the `.claude/skills` skill and the rule - and moves
-// neither the lock nor `.gitignore`.
-func TestAHarnessChangeDeletesTheCopiesNoLongerWritten(t *testing.T) {
-	dir := localProject(t, harnessDescriptor, harnessFiles())
-	writeLocal(t, dir, "harnesses: [claude, codex]\n")
-	syncOK(t, dir)
-	lock, ignore := readFile(t, dir, LockName), readFile(t, dir, GitignoreName)
-	writeLocal(t, dir, "harnesses: [cursor]\n")
-	out := mustRun(t, "-C", dir, "sync")
-	present(t, dir, ".agents/skills/alpha/SKILL.md")
-	absent(t, dir, ".claude/skills/alpha")
-	absent(t, dir, ".claude/rules/golang")
-	if !strings.Contains(out, "deleted skill .claude/skills/alpha") || !strings.Contains(out, "deleted rule .claude/rules/golang") {
-		t.Fatalf("sync:\n%s", out)
-	}
-	if readFile(t, dir, LockName) != lock || readFile(t, dir, GitignoreName) != ignore {
-		t.Fatal("a harness change moved the lock or .gitignore")
-	}
-	if code, _, errOut := run(t, "-C", dir, "sync", "--check"); code != ExitOK {
-		t.Fatalf("check after sync: exit = %d (%q)", code, errOut)
-	}
-}
-
 // A copy left by a dropped harness that differs from the lock is someone's
 // work: sync keeps it and says so.
 func TestAHarnessChangeKeepsADriftedCopy(t *testing.T) {
 	dir := localProject(t, alphaDescriptor, harnessFiles())
-	writeLocal(t, dir, "harnesses: [claude, codex]\n")
 	syncOK(t, dir)
 	writeAt(t, dir, DefaultSkillsDir+"/alpha/SKILL.md", "edited\n")
-	writeLocal(t, dir, "harnesses: [codex]\n")
+	writeLocal(t, dir, "harness: codex\n")
 	out := mustRun(t, "-C", dir, "sync")
 	if got := readFile(t, dir, DefaultSkillsDir+"/alpha/SKILL.md"); got != "edited\n" {
 		t.Fatalf("SKILL.md = %q", got)
@@ -460,10 +446,10 @@ func TestAHarnessChangeKeepsADriftedCopy(t *testing.T) {
 func TestDroppingACustomHarnessDeletesItsCopies(t *testing.T) {
 	dir := localProject(t, harnessDescriptor, harnessFiles())
 	gitInit(t, dir)
-	writeLocal(t, dir, "harnesses:\n  - claude\n  - name: mine\n    skills: tools/skills\n    rules: tools/rules\n")
+	writeLocal(t, dir, "harness:\n  name: mine\n  skills: tools/skills\n  rules: tools/rules\n")
 	syncOK(t, dir)
 	writeAt(t, dir, "tools/rules/golang/golang.md", "edited\n")
-	writeLocal(t, dir, "harnesses: [claude]\n")
+	writeLocal(t, dir, "harness: claude\n")
 	mustRun(t, "-C", dir, "sync")
 	absent(t, dir, "tools/skills/alpha")
 	present(t, dir, "tools/rules/golang/golang.md")
@@ -473,11 +459,11 @@ func TestDroppingACustomHarnessDeletesItsCopies(t *testing.T) {
 	}
 }
 
-// A plugin's copy goes when claude leaves the machine's harnesses.
+// A plugin's copy goes when the machine leaves claude.
 func TestDroppingClaudeDeletesThePluginCopy(t *testing.T) {
 	dir := pluginProject(t, localDefault+"plugins:\n  - source: default\n    include: [plugins/quality]\n")
 	syncOK(t, dir)
-	writeLocal(t, dir, "harnesses: [codex]\n")
+	writeLocal(t, dir, "harness: codex\n")
 	mustRun(t, "-C", dir, "sync")
 	absent(t, dir, DefaultSkillsDir, "polaris-quality")
 }

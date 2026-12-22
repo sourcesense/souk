@@ -19,7 +19,7 @@ const excludeName = ".git/info/exclude"
 // every committed one outside the directories covering commit_harnesses, as a
 // root-anchored `.gitignore` pattern, plus the machine's own `.souk/local.yaml`,
 // sorted so the block is stable. It depends on the descriptor alone, never on
-// the machine's harnesses.
+// the machine's harness.
 func ignored(d *Descriptor, resources []Resource) []string {
 	out := []string{"/" + LocalName}
 	for _, r := range resources {
@@ -59,7 +59,7 @@ func committedPatterns(d *Descriptor, r Resource) []string {
 }
 
 // excludedPaths are the lines of the marked block of `.git/info/exclude`: every
-// resource's path in the directories of the machine's custom harnesses,
+// resource's path in the directories of the machine's custom harness,
 // anchored at the work tree, whose top prefix is the project's path in.
 func excludedPaths(d *Descriptor, resources []Resource, prefix string) []string {
 	var out []string
@@ -161,7 +161,7 @@ func syncBlockFile(file, name string, paths []string) error {
 
 // excludedEntries are the paths the marked block of `.git/info/exclude` lists
 // under the project, project relative and without the trailing slash: where
-// the machine's custom harnesses wrote, as of the last sync.
+// the machine's custom harness wrote, as of the last sync.
 func excludedEntries(file, prefix string) []string {
 	var out []string
 	if file == "" {

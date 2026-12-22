@@ -89,7 +89,7 @@ type syncer struct {
 	ignored []string
 	// exclude is the clone's `.git/info/exclude`, empty outside a git
 	// repository, and excluded what its block lists: the destinations of the
-	// machine's custom harnesses, which no other clone shares.
+	// machine's custom harness, which no other clone shares.
 	exclude  string
 	excluded []string
 	deletes  []managed
@@ -202,7 +202,9 @@ func (s *syncer) run() error {
 	// carried over from the previous one, which is only read.
 	lock := &Lock{Version: LockVersion, GeneratedBy: "souk " + Version}
 	for _, res := range resources {
-		s.notes = append(s.notes, s.d.skipped(res)...)
+		if line := s.d.skipped(res); line != "" {
+			s.notes = append(s.notes, line)
+		}
 		entry, err := s.materialise(res)
 		if err != nil {
 			if codeOf(err) != ExitNetwork {
@@ -582,7 +584,7 @@ func (s *syncer) materialise(res Resource) (LockEntry, error) {
 	entry.Resolved = resolved
 
 	dests := s.d.dests(res)
-	// Skipped for every harness of this machine: still resolved and locked, so
+	// Skipped for this machine's harness: still resolved and locked, so
 	// the lock is the same everywhere, and never written.
 	if len(dests) == 0 {
 		if entry.Digest = s.pinned(res, entry); entry.Digest == "" {
@@ -643,7 +645,7 @@ func (s *syncer) materialise(res Resource) (LockEntry, error) {
 	entry.Digest = digestOf(res, t)
 
 	// A copy that is there but differs is an update; copies that are only
-	// missing - a harness just added - are created.
+	// missing - a harness just switched to - are created.
 	differs := false
 	for i := range dests {
 		if curErrs[i] == nil && curs[i].digest() != entry.Digest {
@@ -873,14 +875,15 @@ func (d *Descriptor) treeRoot(res Resource, dest string) string {
 }
 
 // dirs are the project-relative directories a type is materialised into on
-// this machine, for its harnesses. A bundle has none: its tree lives under
+// this machine, for its harness. A bundle has none: its tree lives under
 // BundlesDir.
 func (d *Descriptor) dirs(typ string) []string {
-	return typeDirs(typ, d.Harnesses)
+	return typeDirs(typ, []harness{d.Harness})
 }
 
 // dests are where a resource is materialised: a directory for a skill or a
-// plugin, a single `.md` file for a rule, in each of its type's directories; the
+// plugin, a single `.md` file for a rule, in each of its type's directories, the
+// machine's harness's first and then those covering commit_harnesses; the
 // installed taskfile for a bundle - the file that stands for it, the way the
 // directory stands for a skill.
 func (d *Descriptor) dests(res Resource) []string {
@@ -900,6 +903,16 @@ func (d *Descriptor) dests(res Resource) []string {
 		out = append(out, filepath.Join(d.Root, filepath.FromSlash(dir), res.Name))
 	}
 	return out
+}
+
+// activeDest is the copy of a resource written for the machine's harness: the one a
+// contribution is made from. It is empty when that harness skips the resource,
+// whatever copies commit_harnesses adds.
+func (d *Descriptor) activeDest(res Resource) string {
+	if res.Type != TypeBundle && len(d.dirs(res.Type)) == 0 {
+		return ""
+	}
+	return d.dests(res)[0]
 }
 
 // readResource reads the resource's first destination: the copy a contribution

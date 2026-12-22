@@ -350,32 +350,38 @@ the resources `commit: true` in `souk.yaml`: they are then committed, written fo
 
 ## 10. Another harness
 
-Each machine chooses its own **harnesses**, the coding-agent applications souk writes for, in
-`.souk/local.yaml`, which is never committed. Without it the machine has `[claude]`. On this clone,
-Codex too:
+Each machine chooses its own **harness**, the coding-agent application souk writes for, in
+`.souk/local.yaml`, which is never committed. Without it the harness is `claude`. On this clone,
+Codex:
 
 ```console
-$ souk harnesses add codex
-Harnesses: claude, codex. Run souk sync to apply.
+$ souk harness use codex
+Harness: codex. Run souk sync to apply.
 
 $ souk sync
+deleted rule .claude/rules/commit-style
+deleted skill .claude/skills/changelog
 created skill changelog
 skipped rule commit-style for codex: codex does not load rules
 
 $ find .claude .agents -type f | sort
 .agents/skills/changelog/SKILL.md
-.claude/rules/commit-style/subjects.md
-.claude/skills/changelog/SKILL.md
 
-$ souk harnesses ls
-claude: .claude/skills, .claude/rules
-codex: .agents/skills
-  skipped rule commit-style: codex does not load rules
+$ souk harness ls
+  claude: .claude/skills, .claude/rules
+* codex: .agents/skills
+    skipped rule commit-style: codex does not load rules
+  cursor: .agents/skills
+  copilot: .agents/skills
+  opencode: .agents/skills
+  gemini: .agents/skills
+  devin: .agents/skills
+  amp: .agents/skills
 ```
 
-The skill now also sits in `.agents/skills/`, where Codex reads it. The rule does not: rules and
-plugins reach Claude Code only, and `sync` says so. `souk.lock` and `.gitignore` are byte for byte
-what they were, so the change stays on this machine:
+The skill now sits in `.agents/skills/`, where Codex reads it. The rule does not: rules and plugins
+reach Claude Code only, and `sync` says so. `souk.lock` and `.gitignore` are byte for byte what they
+were, so the change stays on this machine:
 
 ```console
 $ git status --short
@@ -384,6 +390,4 @@ souk: info: skipped rule commit-style for codex: codex does not load rules
 0 errors, 0 warnings
 ```
 
-A harness that reads `.claude/skills` too - `cursor`, `copilot`, `opencode`, `amp` - adds no
-directory next to `claude`: a skill is written into the fewest directories that cover every
-harness of the machine. The harness table is in [file formats](file-formats.md#souklocalyaml).
+`souk harness use claude` and a `souk sync` go back. The harness table is in [file formats](file-formats.md#souklocalyaml).

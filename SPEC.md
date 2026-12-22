@@ -75,17 +75,18 @@ progetto/
   .agents/
     skills/             # skill per codex e gli altri harness che la leggono: managed, ignorato
   .souk/
-    local.yaml          # gli harness di questa macchina: mai committato
+    local.yaml          # l'harness di questa macchina: mai committato
     bundles/            # managed, committato: zona generata dei bundle (sezione 4)
   resources/            # seminata dai bundle, poi del progetto (override: resources_dir)
 ```
 
 ### Harness
 
-Le destinazioni managed dipendono dagli **harness** della macchina, elencati in `.souk/local.yaml`
-(ADR-0015). Il file e' opzionale e mai committato; assente o vuoto vale `harnesses: [claude]`. Unica
-chiave `harnesses`: nomi della tabella o mappe `custom`. Un nome o una chiave ignota e' exit 2 con
-l'elenco dei validi. `souk harnesses add|rm` lo modificano, `souk harnesses ls` lo mostra.
+Le destinazioni managed dipendono dall'**harness** della macchina, uno solo, scritto in
+`.souk/local.yaml` (ADR-0015). Il file e' opzionale e mai committato; assente o vuoto vale
+`harness: claude`. Unica chiave `harness`: un nome della tabella o una mappa `custom`. Un nome o una
+chiave ignota e' exit 2 con l'elenco dei validi. `souk harness use <nome>` lo cambia e rifiuta di
+sostituire una mappa `custom`; `souk harness ls` elenca tutti gli harness e segna quello attivo.
 
 | Nome | Directory di skill (progetto) | Directory di skill (home) | Rules | Plugins |
 |---|---|---|---|---|
@@ -99,22 +100,24 @@ l'elenco dei validi. `souk harnesses add|rm` lo modificano, `souk harnesses ls` 
 | `amp` | `.agents/skills`, `.claude/skills` | `~/.config/agents/skills`, `~/.agents/skills`, `~/.claude/skills` | saltate | saltati |
 
 ```yaml
-harnesses:
-  - codex
-  - name: mine                 # custom: nomina le proprie directory
-    skills: tools/skills
-    rules: tools/rules         # opzionale; senza, le rule sono saltate per questo harness
+harness:
+  name: mine                   # custom: nomina le proprie directory
+  skills: tools/skills
+  rules: tools/rules           # opzionale; senza, le rule sono saltate
 ```
 
-- Una skill si scrive nel minor numero di directory che coprono tutti gli harness della macchina; a
-  parita' vince `.agents/skills`, poi `.claude/skills`. `[claude]` -> `.claude/skills`; `[codex]` ->
-  `.agents/skills`; `[claude, opencode]` -> `.claude/skills`; `[claude, codex]` -> entrambe.
-- Un plugin si scrive solo se `claude` e' fra gli harness, in `.claude/skills/<name>/`. Skill e
+- Una skill si scrive in una directory che l'harness della macchina legge: `.claude/skills` per
+  `claude`, `.agents/skills` per gli altri della tabella.
+- Una skill committata si scrive anche nel minor numero di directory che coprono `commit_harnesses`;
+  a parita' vince `.agents/skills`, poi `.claude/skills`. `[claude]` -> `.claude/skills`;
+  `[claude, opencode]` -> `.claude/skills`; `[claude, codex]` -> entrambe.
+- `contribute` legge solo la copia scritta per l'harness della macchina.
+- Un plugin si scrive solo se l'harness e' `claude`, in `.claude/skills/<name>/`. Skill e
   plugin condividono quella directory: un plugin e' una directory che porta un `plugin.json`.
 - Una rule si scrive solo per `claude` (`.claude/rules/<name>/`) e per un `custom` con `rules:`.
-- `sync` stampa una riga per ogni risorsa e harness che salta (`skipped plugin pstack for codex:
-  codex does not load Claude Code plugins`). Una risorsa saltata da tutti gli harness della macchina
-  e' comunque risolta e lockata, mai scritta.
+- `sync` stampa una riga per ogni risorsa che l'harness salta (`skipped plugin pstack for codex:
+  codex does not load Claude Code plugins`). Una risorsa saltata e'
+  comunque risolta e lockata.
 
 ### Cosa va in git
 

@@ -60,7 +60,7 @@
       "default": [
         "claude"
       ],
-      "description": "the harnesses a committed resource is written for on every machine, whatever its own harnesses; its copies in their directories stay out of the .gitignore block",
+      "description": "the harnesses a committed resource is written for on every machine, whatever its own harness; its copies in other directories stay out of the .gitignore block",
       "items": {
         "enum": [
           "claude",

@@ -9,9 +9,11 @@ import (
 	"testing"
 )
 
+const committedAlpha = localDefault + "commit: true\nskills:\n  - source: default\n    include: [skills/alpha]\n"
+
 const alphaDescriptor = localDefault + "skills:\n  - source: default\n    include: [skills/alpha]\n"
 
-// harnessProject is a synced project whose machine runs the given harnesses.
+// harnessProject is a synced project whose machine runs the given harness.
 func harnessProject(t *testing.T, local, descriptor string, files map[string]string) string {
 	t.Helper()
 	dir := localProject(t, descriptor, files)
@@ -24,7 +26,7 @@ func harnessProject(t *testing.T, local, descriptor string, files map[string]str
 // that directory, and is not looked at for claude, which does not.
 func TestDoctorLooksForOrphansInTheMachineHarnessDirs(t *testing.T) {
 	fakeHome(t)
-	for local, want := range map[string]bool{"harnesses: [codex]\n": true, "harnesses: [claude]\n": false} {
+	for local, want := range map[string]bool{"harness: codex\n": true, "harness: claude\n": false} {
 		dir := harnessProject(t, local, alphaDescriptor, map[string]string{"local-registry/skills/alpha/SKILL.md": describedSkill})
 		writeAt(t, dir, AgentsSkillsDir+"/stray/SKILL.md", "---\nname: stray\ndescription: s\n---\n")
 		_, codes, messages := doctorCodes(t, dir)
@@ -44,10 +46,10 @@ func TestDoctorLooksForShadowsInTheMachineHarnessHomes(t *testing.T) {
 		local, home string
 		want        bool
 	}{
-		{"harnesses: [codex]\n", ".agents/skills", true},
-		{"harnesses: [codex]\n", ".claude/skills", false},
-		{"harnesses: [opencode]\n", ".config/opencode/skills", true},
-		{"harnesses: [claude]\n", ".agents/skills", false},
+		{"harness: codex\n", ".agents/skills", true},
+		{"harness: codex\n", ".claude/skills", false},
+		{"harness: opencode\n", ".config/opencode/skills", true},
+		{"harness: claude\n", ".agents/skills", false},
 	} {
 		home := fakeHome(t)
 		dir := harnessProject(t, tc.local, alphaDescriptor, map[string]string{"local-registry/skills/alpha/SKILL.md": describedSkill})
@@ -62,25 +64,6 @@ func TestDoctorLooksForShadowsInTheMachineHarnessHomes(t *testing.T) {
 		if tc.want && !strings.Contains(messages, shadow) {
 			t.Fatalf("message misses %s:\n%s", shadow, messages)
 		}
-	}
-}
-
-// Two harnesses sharing a home directory report the shadow once.
-func TestDoctorReportsASharedHomeShadowOnce(t *testing.T) {
-	home := fakeHome(t)
-	dir := harnessProject(t, "harnesses: [codex, gemini]\n", alphaDescriptor, map[string]string{"local-registry/skills/alpha/SKILL.md": describedSkill})
-	if err := os.MkdirAll(filepath.Join(home, ".agents", "skills", "alpha"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	_, codes, messages := doctorCodes(t, dir)
-	n := 0
-	for _, c := range codes {
-		if c == "shadowed-resource" {
-			n++
-		}
-	}
-	if n != 1 || strings.Count(messages, filepath.Join(home, ".agents", "skills", "alpha")) != 1 {
-		t.Fatalf("shadows = %d:\n%s", n, messages)
 	}
 }
 
@@ -110,19 +93,16 @@ func skippedLines(t *testing.T, dir string) []string {
 	return lines
 }
 
-// A plugin with `[claude, codex]` is one info line, for codex; with `[codex]`
-// alone (scenario 5) it is the same line, and never a warning.
-func TestDoctorSaysWhichHarnessSkipsAResource(t *testing.T) {
+// Scenario 5: a plugin the machine's harness does not load is one info line,
+// never a warning.
+func TestDoctorSaysTheHarnessSkipsAResource(t *testing.T) {
 	fakeHome(t)
-	for _, local := range []string{"harnesses: [claude, codex]\n", "harnesses: [codex]\n"} {
-		dir := pluginProject(t, localDefault+"plugins:\n  - source: default\n    include: [plugins/quality]\n")
-		writeLocal(t, dir, local)
-		syncOK(t, dir)
-		got := skippedLines(t, dir)
-		want := []string{"skipped plugin polaris-quality for codex: codex does not load Claude Code plugins"}
-		if !slices.Equal(got, want) {
-			t.Fatalf("%s: info lines = %q, want %q", local, got, want)
-		}
+	dir := pluginProject(t, localDefault+"plugins:\n  - source: default\n    include: [plugins/quality]\n")
+	writeLocal(t, dir, "harness: codex\n")
+	syncOK(t, dir)
+	want := []string{"skipped plugin polaris-quality for codex: codex does not load Claude Code plugins"}
+	if got := skippedLines(t, dir); !slices.Equal(got, want) {
+		t.Fatalf("info lines = %q, want %q", got, want)
 	}
 }
 
@@ -131,9 +111,9 @@ func TestDoctorSaysWhichHarnessSkipsAResource(t *testing.T) {
 func TestDoctorFixCoversEveryHarnessDirWithTheTextAttribute(t *testing.T) {
 	fakeHome(t)
 	for _, tc := range []struct{ local, before, after string }{
-		{"harnesses: [codex]\n", "", ".agents/skills/** -text\n"},
-		{"harnesses: [claude, codex]\n", "", ".agents/skills/** -text\n.claude/** -text\n"},
-		{"harnesses: [claude, codex]\n", ".claude/** -text\n", ".claude/** -text\n.agents/skills/** -text\n"},
+		{"harness: codex\n", "", ".agents/skills/** -text\n"},
+		{"harness: claude\n", "", ".claude/** -text\n"},
+		{"harness: codex\n", ".claude/** -text\n", ".claude/** -text\n.agents/skills/** -text\n"},
 	} {
 		dir := harnessProject(t, tc.local, harnessDescriptor, harnessFiles())
 		if tc.before != "" {
@@ -153,21 +133,27 @@ func TestDoctorFixCoversEveryHarnessDirWithTheTextAttribute(t *testing.T) {
 	}
 }
 
-// Divergence is checked in every copy the machine writes: an edit to the
-// `.agents/skills` one alone is drift.
-func TestDoctorChecksDivergenceInEveryHarnessCopy(t *testing.T) {
+// A committed skill on a codex machine has two copies. Divergence is checked in
+// both, and doctor points at contribute only for the one codex is written.
+func TestDoctorChecksDivergenceInEveryCopy(t *testing.T) {
 	fakeHome(t)
-	dir := harnessProject(t, "harnesses: [claude, codex]\n", alphaDescriptor, map[string]string{"local-registry/skills/alpha/SKILL.md": describedSkill})
-	writeAt(t, dir, AgentsSkillsDir+"/alpha/SKILL.md", describedSkill+"edited\n")
-	if _, codes, messages := doctorCodes(t, dir); !slices.Contains(codes, "digest-drifted") {
-		t.Fatalf("drift not reported: %v\n%s", codes, messages)
+	for edited, contribute := range map[string]bool{AgentsSkillsDir: true, DefaultSkillsDir: false} {
+		dir := harnessProject(t, "harness: codex\n", committedAlpha, map[string]string{"local-registry/skills/alpha/SKILL.md": describedSkill})
+		writeAt(t, dir, edited+"/alpha/SKILL.md", describedSkill+"edited\n")
+		_, codes, messages := doctorCodes(t, dir)
+		if !slices.Contains(codes, "digest-drifted") {
+			t.Fatalf("%s: drift not reported: %v\n%s", edited, codes, messages)
+		}
+		if got := strings.Contains(messages, "souk contribute "); got != contribute || strings.Contains(messages, "souk harness use") == contribute {
+			t.Fatalf("%s: contribute suggested = %v, want %v:\n%s", edited, got, contribute, messages)
+		}
 	}
 }
 
 // doctor names only the copy that is actually missing, not every copy.
 func TestDoctorNamesOnlyTheMissingCopy(t *testing.T) {
 	fakeHome(t)
-	dir := harnessProject(t, "harnesses: [claude, codex]\n", alphaDescriptor, map[string]string{"local-registry/skills/alpha/SKILL.md": describedSkill})
+	dir := harnessProject(t, "harness: codex\n", committedAlpha, map[string]string{"local-registry/skills/alpha/SKILL.md": describedSkill})
 	if err := os.RemoveAll(filepath.Join(dir, AgentsSkillsDir, "alpha")); err != nil {
 		t.Fatal(err)
 	}
@@ -181,8 +167,8 @@ func TestDoctorNamesOnlyTheMissingCopy(t *testing.T) {
 // edited, one sync leaves in place.
 func TestDoctorWarnsOnACopyNoHarnessOfTheMachineWrites(t *testing.T) {
 	fakeHome(t)
-	dir := harnessProject(t, "harnesses: [claude, codex]\n", alphaDescriptor, map[string]string{"local-registry/skills/alpha/SKILL.md": describedSkill})
-	writeLocal(t, dir, "harnesses: [codex]\n")
+	dir := harnessProject(t, "harness: claude\n", alphaDescriptor, map[string]string{"local-registry/skills/alpha/SKILL.md": describedSkill})
+	writeLocal(t, dir, "harness: codex\n")
 	_, out := doctor(t, dir)
 	if !strings.Contains(out, "skill \"alpha\" is still at .claude/skills/alpha") || !strings.Contains(out, "souk sync") {
 		t.Fatalf("doctor:\n%s", out)

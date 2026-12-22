@@ -149,7 +149,7 @@ func TestDoctorWarnsOnACommittedResourceTrackedOutsideCommitHarnesses(t *testing
 	dir := localProject(t, localDefault+"commit: true\nskills:\n  - source: default\n    include: [skills/alpha]\n", map[string]string{
 		"local-registry/skills/alpha/SKILL.md": describedSkill,
 	})
-	writeLocal(t, dir, "harnesses: [claude, codex]\n")
+	writeLocal(t, dir, "harness: codex\n")
 	syncOK(t, dir)
 	gitInit(t, dir)
 	gitCommitAll(t, dir)

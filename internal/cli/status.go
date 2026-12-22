@@ -3,6 +3,7 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"slices"
 )
 
 // Resource states reported by status (SPEC section 7).
@@ -152,4 +153,11 @@ func (d *Descriptor) copyStates(res Resource, lock *Lock) (missing, drifted []st
 		}
 	}
 	return missing, drifted
+}
+
+// activeIn says whether the copy written for the machine's harness is one of the
+// project-relative paths.
+func (d *Descriptor) activeIn(res Resource, paths []string) bool {
+	dest := d.activeDest(res)
+	return dest != "" && slices.Contains(paths, rel(d.Root, dest))
 }

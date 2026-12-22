@@ -18,7 +18,7 @@ Commands:
   completion  print the shell completion script for zsh, bash or fish
   contribute  send the edits made to managed resources back to their registry
   doctor      report what is wrong with the project, and --fix what is mechanical
-  harnesses   list, add or remove this machine's harnesses
+  harness     show or switch this machine's harness
   init        create souk.yaml in the current project and apply the default preset
   plugins     add, remove or list declared plugins
   presets     apply a preset, or list what the registries publish
@@ -269,9 +269,9 @@ used to track and the descriptor no longer declares, seeds each bundle's resourc
 the bundle aggregator, splices the marked blocks into the project's `Taskfile.yaml`, `.gitignore`
 and `.git/info/exclude`, and writes the lock last.
 
-It writes for the harnesses of the machine (`.souk/local.yaml`, `[claude]` without it; see
-[`souk harnesses`](#souk-harnesses-lsaddrm)): each skill into the fewest directories that cover
-them, plugins and rules for Claude Code only. Every resource a harness skips is one line:
+It writes for the harness of the machine (`.souk/local.yaml`, `claude` without it; see
+[`souk harness`](#souk-harness-lsuse)): each skill into the directory that harness reads, plugins
+and rules for Claude Code only. Every resource the harness skips is one line:
 
 ```console
 $ souk sync
@@ -291,7 +291,7 @@ git still tracks is `doctor`'s to report.
 | `--check` | Judge coherence only. See [CI](ci.md). |
 | `--frozen` | Materialise exactly what the lock pins; never resolve a ref, never rewrite the lock. See [CI](ci.md). |
 | `--restore` | Rebuild every managed resource from the lock, drift included — the managed zone of each bundle, the aggregator and the marked block with it. What to reach for after deleting `.claude/` or `.souk/`, or after losing a hand-edit fight. It seeds a missing resource and touches nothing else under `<resources_dir>/`. |
-| `--prune` | Also delete orphans: skill, plugin and rule directories in the directories of the machine's harnesses that nothing declares. Never happens without this flag. |
+| `--prune` | Also delete orphans: skill, plugin and rule directories in the directories of the machine's harness that nothing declares. Never happens without this flag. |
 
 `--check` cannot be combined with a mode that writes - `--frozen`, `--prune` or `--restore`:
 
@@ -492,7 +492,11 @@ credentials are the ones `update` already uses and never reach the lock or the o
 
 A resource that cannot be contributed is listed, not failed: a git URL declared directly on the
 entry, a path registry, an `unmanaged` resource, and a bundle's seeded files, which have no digest.
-Naming one of them is exit 2 with the reason. A bundle contributes its managed zone, mapped back to
+Naming one of them is exit 2 with the reason.
+
+The edit is read from the copy written for the machine's harness. A committed resource can have
+another copy, for `commit_harnesses`; an edit there alone is listed as not contributable until
+`souk harness use <name>` switches to a harness that copy is written for. A bundle contributes its managed zone, mapped back to
 the bundle's layout in the registry.
 
 Resources are pushed independently. The run lists the ones not pushed and exits with the worst code:
@@ -782,8 +786,8 @@ souk: error: skill name "changelog" is declared twice by two entries that both s
 ## souk plugins …
 
 A plugin is installed whole, under `.claude/skills/<name>/`, `<name>` being the `name` in its
-`plugin.json` (see [File formats](file-formats.md#plugins) for what is installed), when `claude` is
-among the machine's harnesses; every other harness skips it, and `sync` says so. Three
+`plugin.json` (see [File formats](file-formats.md#plugins) for what is installed), when the
+machine's harness is `claude`; every other harness skips it, and `sync` says so. Three
 subcommands; `souk update` moves plugins with everything else.
 
 | Subcommand | Purpose |
@@ -1231,53 +1235,59 @@ walking it for `SKILL.md`), and everything else needs an explicit `--include <pa
 registry-root-relative path such as `tools/reviewer`, never a bare resource name.
 
 
-## souk harnesses &lt;ls|add|rm&gt;
+## souk harness &lt;ls|use&gt;
 
 A **harness** is a coding-agent application souk writes resources for: Claude Code, Codex,
-Cursor, Copilot and the others of the table. Each machine names its own in
-`.souk/local.yaml`, a file that is never committed; without it the machine has `[claude]`.
-`harnesses add <name>...` and `harnesses rm <name>...` edit that file, and `harnesses ls` prints
-what `sync` does with it. The names are those of the harness table: `claude`, `codex`, `cursor`,
-`copilot`, `opencode`, `gemini`, `devin`, `amp`. Shell completion offers them.
+Cursor, Copilot and the others of the table. Each machine has one, named in `.souk/local.yaml`, a
+file that is never committed; without it the harness is `claude`. `harness use <name>` switches, and
+`harness ls` prints what `sync` writes for each. The names are those of the harness table: `claude`,
+`codex`, `cursor`, `copilot`, `opencode`, `gemini`, `devin`, `amp`. Shell completion offers them.
 
 ```console
-$ souk harnesses add codex cursor
-Harnesses: claude, codex, cursor. Run souk sync to apply.
+$ souk harness use codex
+Harness: codex. Run souk sync to apply.
 
 $ cat .souk/local.yaml
-harnesses: [claude, codex, cursor]
+harness: codex
 ```
 
-`add` creates `.souk/local.yaml` when it is missing; `rm` deletes it when the list is back to
-`[claude]`. `rm` also takes the name of a custom harness. Neither runs `sync`: the resources on disk
-change on the next `souk sync`. That sync deletes each copy in a directory the machine no longer
-writes when it matches the digest in `souk.lock`; an edited copy stays where it is, and `sync`
-prints a `kept ...` line for it. `souk.lock` and `.gitignore` do not change.
-
-```console
-$ souk harnesses rm codex cursor
-Harnesses: claude. Run souk sync to apply.
-```
+`use claude` deletes `.souk/local.yaml`. `use` does not run `sync`: the resources on disk change on
+the next `souk sync`. That sync deletes each copy in a directory the machine no longer writes when it
+matches the digest in `souk.lock`; an edited copy stays where it is, and `sync` prints a `kept ...`
+line for it. `souk.lock` and `.gitignore` do not change.
 
 A name outside the table is refused, with the valid ones:
 
 ```console
-$ souk harnesses add kiro
+$ souk harness use kiro
 souk: error: unknown harness "kiro"; valid names are claude, codex, cursor, copilot, opencode, gemini, devin, amp
 ```
 
-`harnesses ls` prints each harness of the machine, the directories souk writes for it, and the
-resources it skips with the reason:
+A custom harness is defined in `.souk/local.yaml` alone, so `use` refuses to replace it:
 
 ```console
-$ souk harnesses ls
-claude: .claude/skills, .claude/rules
-codex: .agents/skills
-  skipped plugin polaris-quality: codex does not load Claude Code plugins
-  skipped rule commit-style: codex does not load rules
+$ souk harness use codex
+souk: error: .souk/local.yaml defines the custom harness "mine", which switching to codex would delete: edit the file by hand
 ```
 
-With `--json` the payload is `{"harnesses": [{"name", "dirs", "skipped": [{"type", "name",
+`harness ls` prints every harness with the directories souk writes for it. The machine's is marked
+with `*` and followed by the resources it skips, with the reason:
+
+```console
+$ souk harness ls
+  claude: .claude/skills, .claude/rules
+* codex: .agents/skills
+    skipped plugin polaris-quality: codex does not load Claude Code plugins
+    skipped rule commit-style: codex does not load rules
+  cursor: .agents/skills
+  copilot: .agents/skills
+  opencode: .agents/skills
+  gemini: .agents/skills
+  devin: .agents/skills
+  amp: .agents/skills
+```
+
+With `--json` the payload is `{"harnesses": [{"name", "active", "dirs", "skipped": [{"type", "name",
 "reason"}]}]}`.
 
 ## souk version
@@ -1313,18 +1323,19 @@ Any other shell is exit 2.
 ## souk doctor [--fix] [--unmanage-orphans]
 
 Everything that is wrong with the project and is not `sync`'s job. It checks the directories of
-every harness on the machine, and it is the only command that reads the home directories those
-harnesses load skills from (`~/.claude/skills`, `~/.agents/skills`, ...), and it only reads. Exit 1
+the machine's harness, and it is the only command that reads the home directories that harness
+loads skills from (`~/.claude/skills`, `~/.agents/skills`, ...), and it only reads. Exit 1
 when it found errors, 0 when it found only warnings.
 
 A declared resource whose tree differs from its digest is a warning that names the ways out:
 `souk sync --restore` to restore it, `souk contribute` to keep the edit by pushing it to the
-registry, or dropping the entry and declaring the destination `unmanaged`.
+registry, or dropping the entry and declaring the destination `unmanaged`. When the edited copy is
+one committed for another harness, the warning names `souk harness use` in place of `contribute`.
 
-It reports: orphans in the skill and rule directories of the machine's harnesses; resources declared `unmanaged` with nothing at
+It reports: orphans in the skill and rule directories of the machine's harness; resources declared `unmanaged` with nothing at
 their destination; declared resources that are missing or drifted;
 resources a path registry no longer carries; names that collide with a user-level resource in the
-home directories of the machine's harnesses; names that differ only by case; a missing, uncommitted or stale lock; skills without
+home directories of the machine's harness; names that differ only by case; a missing, uncommitted or stale lock; skills without
 a `SKILL.md` or with incomplete frontmatter; a skill whose manifest `name` is not its directory
 name; a resource whose `description` is empty, and a registry rule with no frontmatter
 `description` at all, which is what `rules ls -a` prints; over-long manifests and descriptions;
@@ -1378,7 +1389,7 @@ souk: warning: registry ../acme-registry (alias acme) is not a readable director
 A path alias is a directory to stat and a git alias a ref to resolve, and an alias that entries do
 use is still reported once, not twice.
 
-Each resource a harness of the machine skips is an info line, never a warning (`-q` hides it):
+Each resource the machine's harness skips is an info line, never a warning (`-q` hides it):
 
 ```console
 $ souk doctor
@@ -1387,7 +1398,7 @@ souk: info: skipped rule commit-style for codex: codex does not load rules
 0 errors, 0 warnings
 ```
 
-A skill the user installed in the home directory of one of the machine's harnesses is a warning,
+A skill the user installed in a home directory the machine's harness reads is a warning,
 because the harness loads both:
 
 ```console

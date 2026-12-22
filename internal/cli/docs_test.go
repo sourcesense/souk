@@ -83,7 +83,7 @@ func TestDocsDescribeBundles(t *testing.T) {
 		// P3: the verbs.
 		{"../../docs/commands.md", []string{
 			"souk bundles ls", "souk bundles ls -a", "souk bundles add", "souk bundles rm",
-			"souk harnesses ls", "souk harnesses add", "souk harnesses rm",
+			"souk harness ls", "souk harness use",
 		}},
 		// P4: zero to a `task -l` that lists a bundle's tasks.
 		{"../../docs/getting-started.md", []string{
@@ -163,7 +163,7 @@ func TestDocsCarryNoLocalRegistryVocabulary(t *testing.T) {
 	}
 }
 
-// Souk 3.0.0 moved destinations from the descriptor to the machine's harnesses
+// Souk 3.0.0 moved destinations from the descriptor to the machine's harness
 // and kept managed resources out of git by default (ADR-0015). The tests below
 // keep the pages a user reads as current on that model: SPEC.md included,
 // CHANGELOG.md excluded, because the 3.0.0 entry has to name what it removed.
@@ -207,10 +207,10 @@ func TestDocsDescribeHarnesses(t *testing.T) {
 		needs []string
 	}{
 		{"../../README.md", []string{
-			".souk/local.yaml", "souk harnesses add", "commit_harnesses", "commit: true", "souk sync",
+			".souk/local.yaml", "souk harness use", "commit_harnesses", "commit: true", "souk sync",
 		}},
 		{"../../docs/getting-started.md", []string{
-			"git clone", "souk harnesses add codex", ".agents/skills", "skipped rule commit-style for codex",
+			"git clone", "souk harness use codex", ".agents/skills", "skipped rule commit-style for codex",
 		}},
 		{"../../docs/file-formats.md", []string{
 			".souk/local.yaml", "commit_harnesses", "commit: true", "custom", ".git/info/exclude", "/.souk/local.yaml",
@@ -252,7 +252,7 @@ func TestChangelogListsTheBreakingChangesOf300(t *testing.T) {
 	if end := strings.Index(entry[1:], "\n## "); end >= 0 {
 		entry = entry[:end+1]
 	}
-	for _, want := range []string{"### Breaking", "commit:", "skills_dir", "rules_dir", ".souk/local.yaml", "commit_harnesses", "souk harnesses"} {
+	for _, want := range []string{"### Breaking", "commit:", "skills_dir", "rules_dir", ".souk/local.yaml", "commit_harnesses", "souk harness use"} {
 		if !strings.Contains(entry, want) {
 			t.Errorf("the 3.0.0 entry does not mention %q", want)
 		}

@@ -10,7 +10,7 @@ with what the lock declares.
 
 **skill**:
 A directory with a `SKILL.md` (frontmatter `name` + `description`) installed under the skill
-directories covering the machine's harnesses (`.claude/skills/<name>/`, `.agents/skills/<name>/`, ...).
+directory the machine's harness reads (`.claude/skills/<name>/`, `.agents/skills/<name>/`, ...).
 It is found wherever it sits in a registry, at any depth: the `SKILL.md` is the marker, not the path.
 A skill inside a plugin can be taken alone, without the plugin's hooks or anything else it carries.
 _Avoid_: package, agent
@@ -62,7 +62,7 @@ _Avoid_: local registry, adopt, local resource, override
 
 **harness**:
 A coding-agent application that loads skills, rules and plugins from a project: Claude Code, Codex,
-Cursor, Copilot. Each machine chooses its own harnesses; the project does not. A resource a harness
+Cursor, Copilot. Each machine chooses its own, one at a time; the project does not. A resource a harness
 cannot load is skipped for that harness, and souk says so.
 _Avoid_: target, agent, client, tool
 
@@ -86,7 +86,7 @@ source, no lock entry and no digest.
 _Avoid_: local, owned, adopted, ignored
 
 **orphan**:
-A resource present in a skill or rule directory of the machine's harnesses but absent from the
+A resource present in a skill or rule directory of the machine's harness but absent from the
 descriptor, `unmanaged:` included, that is, put or committed by hand and never declared. Legitimate
 locally, reported by `doctor`, removed only on explicit request. A bare `.md` directly under a rules
 directory is not one: souk never materialises that shape, so it is the project's own rule and souk

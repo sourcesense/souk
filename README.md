@@ -25,8 +25,8 @@ the others, and a fresh clone works only if whoever cloned it remembers to copy 
 
 `souk` gives those artefacts a declarative descriptor (`souk.yaml`), a lockfile (`souk.lock`) and
 one reconciliation command (`souk sync`). You declare what the project needs and `sync` materialises
-it for the **harnesses** of the machine - Claude Code, Codex, Cursor, Copilot, OpenCode, Gemini,
-Devin, Amp - each in the directories that harness reads. The descriptor, the lock and the bundles
+it for the **harness** of the machine - Claude Code, Codex, Cursor, Copilot, OpenCode, Gemini,
+Devin or Amp - in the directories that harness reads. The descriptor, the lock and the bundles
 are committed; the skills, plugins and rules `sync` writes stay out of git, so a fresh clone or a
 new worktree runs `souk sync` once. `souk` is always scoped to the project: it never writes to the
 user's home.
@@ -35,7 +35,7 @@ It handles four kinds of resource, and one way of composing them:
 
 | Type | Installed at | Ownership |
 |---|---|---|
-| **skill** | `.claude/skills/<name>/`, and the skill directory of each other harness (`.agents/skills/<name>/`, ...) | managed: rewritten from the source at every sync |
+| **skill** | `.claude/skills/<name>/`, or the skill directory of another harness (`.agents/skills/<name>/`, ...) | managed: rewritten from the source at every sync |
 | **plugin** | `.claude/skills/<name>/`, for Claude Code only | managed: a Claude Code plugin with its skills, hooks, mods and MCP servers, named after its `plugin.json` |
 | **rule** | `.claude/rules/<name>/`, for Claude Code only | managed: rewritten from the source at every sync |
 | **bundle** | `.souk/bundles/` **and** `resources/<name>/` | both: see below |
@@ -53,10 +53,10 @@ unmanaged:
   - skills/my-hack
 ```
 
-Each machine names its harnesses in `.souk/local.yaml`, which is never committed; without it the
-machine has `[claude]`. `souk harnesses add codex` adds one, and the next `sync` writes every skill
-into the fewest directories that cover all of them. A harness that cannot load a resource skips it,
-and `sync` says so: rules and plugins reach Claude Code only.
+Each machine names its harness in `.souk/local.yaml`, which is never committed; without it the
+harness is `claude`. `souk harness use codex` switches, and the next `sync` moves every skill to the
+directory that harness reads. A harness that cannot load a resource skips it, and `sync` says so:
+rules and plugins reach Claude Code only.
 
 Managed resources stay out of git. `sync` lists their exact paths, in every directory a harness can
 read, in a block between `# souk:begin` and `# souk:end` in `.gitignore`, together with
@@ -450,18 +450,18 @@ created rule commit-style
 
 ### 9. Another harness
 
-Harnesses are chosen per machine. Adding Codex here changes nothing for anyone else:
+The harness is chosen per machine. Switching to Codex here changes nothing for anyone else:
 
 ```console
-$ souk harnesses add codex
-Harnesses: claude, codex. Run souk sync to apply.
+$ souk harness use codex
+Harness: codex. Run souk sync to apply.
 $ souk sync
+deleted rule .claude/rules/commit-style
+deleted skill .claude/skills/changelog
 created skill changelog
 skipped rule commit-style for codex: codex does not load rules
 $ find .claude .agents -type f | sort
 .agents/skills/changelog/SKILL.md
-.claude/rules/commit-style/subjects.md
-.claude/skills/changelog/SKILL.md
 $ git status --short
 ```
 
@@ -480,7 +480,7 @@ Commands:
   completion  print the shell completion script for zsh, bash or fish
   contribute  send the edits made to managed resources back to their registry
   doctor      report what is wrong with the project, and --fix what is mechanical
-  harnesses   list, add or remove this machine's harnesses
+  harness     show or switch this machine's harness
   init        create souk.yaml in the current project and apply the default preset
   plugins     add, remove or list declared plugins
   presets     apply a preset, or list what the registries publish
@@ -545,9 +545,9 @@ souk sync [flags]
 ```
 
 The one reconciliation command. With no flags it makes the tree match `souk.yaml` for the machine's
-harnesses, rewrites `souk.lock`, regenerates the aggregator and splices the marked blocks. It prints
-one `skipped` line for each resource a harness of the machine cannot load. The lock is the same on
-every machine, whatever its harnesses.
+harness, rewrites `souk.lock`, regenerates the aggregator and splices the marked blocks. It prints
+one `skipped` line for each resource the machine's harness cannot load. The lock is the same on
+every machine, whatever its harness.
 
 | Flag | What it is for |
 |---|---|
@@ -608,7 +608,7 @@ A plugin is a registry directory with `.claude-plugin/plugin.json`, at any depth
 what Claude Code reads of it - `.claude-plugin/`, the component directories, `scripts/`, the skills
 it loads, `.mcp.json` and every `./` path its `plugin.json` names - under
 `.claude/skills/<name>/`, where Claude Code loads it once the folder is trusted. It is written only
-when `claude` is among the machine's harnesses. A name is the
+when the machine's harness is `claude`. A name is the
 `plugin.json` name on the `--source` registry; with nothing named, `add` opens a flat picker of every
 registry's plugins. `souk update`, `status`, `doctor` and `contribute` treat a plugin like any other
 managed resource. `souk skills add <plugin>` still adds the plugin's skills one by one, without its
@@ -819,7 +819,7 @@ souk: warning: skill "changelog" is not committed but git tracks .claude/skills/
 0 errors, 1 warning
 ```
 
-An orphan is a resource in a skill or rule directory of the machine's harnesses that the descriptor
+An orphan is a resource in a skill or rule directory of the machine's harness that the descriptor
 does not name. `doctor --fix` on a terminal
 asks, for each one, whether to declare it unmanaged; `--unmanage-orphans` declares them all without
 asking and repairs nothing else, unless `--fix` is given too. Off a terminal, `--fix` reports
@@ -872,25 +872,30 @@ souk: error: 1 error to fix
 Taking that advice and running `souk sync` writes the `excludes:` into the aggregator, and both
 bundles coexist with the surviving definition winning.
 
-### harnesses
+### harness
 
 ```
-souk harnesses ls
-souk harnesses add <name>...
-souk harnesses rm <name>...
+souk harness ls
+souk harness use <name>
 ```
 
-Edits `.souk/local.yaml`, the machine's list of harnesses: `add` creates it when missing, `rm`
-deletes it when the list is back to `[claude]`. Neither syncs. `ls` prints each harness, the
-directories souk writes for it and what it skips. The names are `claude`, `codex`, `cursor`,
+`use` writes the machine's harness in `.souk/local.yaml`; back on `claude`, the default, it deletes
+the file. It does not sync. `ls` prints every harness with the directories souk writes for it, marks
+the machine's with `*` and lists what it skips. The names are `claude`, `codex`, `cursor`,
 `copilot`, `opencode`, `gemini`, `devin` and `amp`; a `custom` harness is written by hand in the
 file, see [file formats](#souklocalyaml).
 
 ```console
-$ souk harnesses ls
-claude: .claude/skills, .claude/rules
-codex: .agents/skills
-  skipped rule commit-style: codex does not load rules
+$ souk harness ls
+  claude: .claude/skills, .claude/rules
+* codex: .agents/skills
+    skipped rule commit-style: codex does not load rules
+  cursor: .agents/skills
+  copilot: .agents/skills
+  opencode: .agents/skills
+  gemini: .agents/skills
+  devin: .agents/skills
+  amp: .agents/skills
 ```
 
 ### version
@@ -974,15 +979,19 @@ A bundle entry has no `vars:`: nothing is templated, so there is nothing to feed
 
 ### .souk/local.yaml
 
-The machine's harnesses. Optional, never committed, written by `souk harnesses add|rm` or by hand:
+The machine's harness. Optional, never committed, written by `souk harness use` or by hand:
 
 ```yaml
-harnesses:
-  - claude
-  - codex
-  - name: mine                   # a custom harness names its own directories
-    skills: tools/skills
-    rules: tools/rules           # optional; without it rules are skipped for this harness
+harness: codex
+```
+
+A custom harness names its own directories:
+
+```yaml
+harness:
+  name: mine
+  skills: tools/skills
+  rules: tools/rules             # optional; without it rules are skipped
 ```
 
 A custom harness's paths go into a marked block of `.git/info/exclude`, local to the clone.
@@ -1168,8 +1177,8 @@ The detail, including the shape of each command's `data`, is in [docs/ci.md](doc
   descriptor, one set of resources.
 - **No npm or other package registry as a source.** It would bring a second versioning model next
   to the git ref, which is deliberately the only one.
-- **One machine-local choice: its harnesses.** What the project needs is in the committed
-  descriptor; `.souk/local.yaml` only says which harnesses receive it. Nothing is written in the
+- **One machine-local choice: its harness.** What the project needs is in the committed
+  descriptor; `.souk/local.yaml` only says which harness receives it. Nothing is written in the
   user's home.
 - **Rules and plugins reach Claude Code only.** Every other harness skips them, and `sync` and
   `doctor` say so.

@@ -11,7 +11,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// LocalName is the machine's own file under the project: which harnesses this
+// LocalName is the machine's own file under the project: which harness this
 // clone materialises for. It is never committed.
 const LocalName = ".souk/local.yaml"
 
@@ -73,69 +73,57 @@ func lookupHarness(name string) (harness, bool) {
 	return harness{}, false
 }
 
-// defaultHarnesses is what a machine without `.souk/local.yaml` uses: Claude
-// Code alone, the souk 2.x behaviour.
-func defaultHarnesses() []harness {
+// defaultHarness is what a machine without `.souk/local.yaml` uses, and what a
+// committed resource is written for without `commit_harnesses:`: Claude Code.
+func defaultHarness() harness {
 	h, _ := lookupHarness("claude")
-	return []harness{h}
+	return h
 }
 
-// loadHarnesses reads the machine's harnesses from `.souk/local.yaml`. An
-// absent or empty file, or an empty list, is `[claude]`.
-func loadHarnesses(root string) ([]harness, error) {
+// loadHarness reads the machine's harness from `.souk/local.yaml`: a name of
+// the table, or a custom mapping. An absent or empty file is `claude`.
+func loadHarness(root string) (harness, error) {
 	b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(LocalName)))
 	if os.IsNotExist(err) {
-		return defaultHarnesses(), nil
+		return defaultHarness(), nil
 	}
 	if err != nil {
-		return nil, errf(ExitConfig, "local-unreadable", "cannot read %s: %v", LocalName, err)
+		return harness{}, errf(ExitConfig, "local-unreadable", "cannot read %s: %v", LocalName, err)
 	}
 	var doc yaml.Node
 	if err := yaml.Unmarshal(b, &doc); err != nil {
-		return nil, errf(ExitConfig, "invalid-yaml", "%s is not valid YAML: %v", LocalName, err)
+		return harness{}, errf(ExitConfig, "invalid-yaml", "%s is not valid YAML: %v", LocalName, err)
 	}
 	if len(doc.Content) == 0 {
-		return defaultHarnesses(), nil
+		return defaultHarness(), nil
 	}
 	top := doc.Content[0]
 	if top.Kind != yaml.MappingNode {
-		return nil, errf(ExitConfig, "invalid-local", "%s:%d: %s must be a mapping", LocalName, top.Line, LocalName)
+		return harness{}, errf(ExitConfig, "invalid-local", "%s:%d: %s must be a mapping", LocalName, top.Line, LocalName)
 	}
-	var out []harness
+	out := defaultHarness()
 	for i := 0; i+1 < len(top.Content); i += 2 {
 		key, val := top.Content[i], top.Content[i+1]
-		if key.Value != "harnesses" {
-			return nil, errf(ExitConfig, "unknown-key", "%s:%d: unknown key %q; the only key is harnesses",
+		if key.Value != "harness" {
+			return harness{}, errf(ExitConfig, "unknown-key", "%s:%d: unknown key %q; the only key is harness",
 				LocalName, key.Line, key.Value)
 		}
-		if val.Kind != yaml.SequenceNode {
-			return nil, errf(ExitConfig, "invalid-local", "%s:%d: harnesses must be a list of names: %s",
+		if val.Kind == yaml.MappingNode {
+			if out, err = customHarness(val); err != nil {
+				return harness{}, err
+			}
+			continue
+		}
+		if val.Kind != yaml.ScalarNode {
+			return harness{}, errf(ExitConfig, "invalid-local", "%s:%d: harness must be one name: %s; or a custom mapping with name, skills and rules",
 				LocalName, val.Line, strings.Join(harnessNames(), ", "))
 		}
-		for _, n := range val.Content {
-			if n.Kind == yaml.MappingNode {
-				h, err := customHarness(n)
-				if err != nil {
-					return nil, err
-				}
-				if slices.ContainsFunc(out, func(o harness) bool { return o.name == h.name }) {
-					return nil, errf(ExitConfig, "invalid-local", "%s:%d: harness %q is declared twice", LocalName, n.Line, h.name)
-				}
-				out = append(out, h)
-				continue
-			}
-			h, ok := lookupHarness(n.Value)
-			if n.Kind != yaml.ScalarNode || !ok {
-				return nil, errf(ExitConfig, "unknown-harness", "%s:%d: unknown harness %q; valid names are %s, or a custom mapping with name, skills and rules",
-					LocalName, n.Line, n.Value, strings.Join(harnessNames(), ", "))
-			}
-			if !slices.ContainsFunc(out, func(o harness) bool { return o.name == h.name }) {
-				out = append(out, h)
-			}
+		h, ok := lookupHarness(val.Value)
+		if !ok {
+			return harness{}, errf(ExitConfig, "unknown-harness", "%s:%d: unknown harness %q; valid names are %s, or a custom mapping with name, skills and rules",
+				LocalName, val.Line, val.Value, strings.Join(harnessNames(), ", "))
 		}
-	}
-	if len(out) == 0 {
-		return defaultHarnesses(), nil
+		out = h
 	}
 	return out, nil
 }
@@ -303,45 +291,29 @@ func skipReason(typ string, h harness) string {
 	return h.name + " does not load rules"
 }
 
-// skipped are the lines saying which of the machine's harnesses a resource is
-// skipped for, and why.
-func (d *Descriptor) skipped(res Resource) []string {
-	var out []string
-	for _, h := range d.Harnesses {
-		if why := skipReason(res.Type, h); why != "" {
-			out = append(out, fmt.Sprintf("skipped %s %s for %s: %s", res.Type, res.Name, h.name, why))
-		}
+// skipped is the line saying that the machine's harness does not get a
+// resource, and why; empty when it does.
+func (d *Descriptor) skipped(res Resource) string {
+	why := skipReason(res.Type, d.Harness)
+	if why == "" {
+		return ""
 	}
-	return out
-}
-
-// homeDirs are the directories under the user's home where the harnesses load
-// a resource of that type from, each once.
-func homeDirs(typ string, hs []harness) []string {
-	var out []string
-	for _, h := range hs {
-		for _, dir := range h.loads(typ, true) {
-			if !slices.Contains(out, dir) {
-				out = append(out, dir)
-			}
-		}
-	}
-	return out
+	return fmt.Sprintf("skipped %s %s for %s: %s", res.Type, res.Name, d.Harness.name, why)
 }
 
 // everyDir are the directories souk can write a type into on this machine or
 // any other: every one of the table, then those of the machine's custom
-// harnesses.
+// harness.
 func (d *Descriptor) everyDir(typ string) []string {
 	return append(slices.Clone(writableDirs(typ)), d.customDirs(typ)...)
 }
 
 // customDirs are the directories this machine writes a type into that no
-// harness of the table reads: those of its custom harnesses, which go into
+// harness of the table reads: those of its custom harness, which go into
 // `.git/info/exclude` rather than `.gitignore`.
 func (d *Descriptor) customDirs(typ string) []string {
 	var out []string
-	for _, dir := range typeDirs(typ, d.Harnesses) {
+	for _, dir := range d.dirs(typ) {
 		if !slices.Contains(writableDirs(typ), dir) {
 			out = append(out, dir)
 		}

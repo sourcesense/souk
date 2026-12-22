@@ -341,15 +341,29 @@ type skip struct {
 
 // notContributable is why a resource cannot be sent to a registry, empty when
 // it can: only a source named by a registries: alias is a registry souk writes
-// to (ADR-0008).
-func notContributable(d *Descriptor, res Resource) string {
+// to (ADR-0008), and only the copy written for the machine's harness is read.
+func notContributable(d *Descriptor, lock *Lock, res Resource) string {
 	switch {
 	case res.Source.IsPath():
 		return "it comes from a path registry: edit that registry directly"
 	case d.alias(res.Source) == "":
 		return "its source is a git URL declared on the entry, not a registries: alias"
 	}
+	if edited := driftedCopies(d, lock, res); len(edited) > 0 && !d.activeIn(res, edited) {
+		return fmt.Sprintf("the edit is in %s, which is not the copy written for %s: run `souk harness use <name>` with a harness it is written for",
+			strings.Join(edited, ", "), d.Harness.name)
+	}
 	return ""
+}
+
+// driftedCopies are the copies of a resource that differ from the lock's
+// digest, none without a lock.
+func driftedCopies(d *Descriptor, lock *Lock, res Resource) []string {
+	if lock == nil {
+		return nil
+	}
+	_, drifted := d.copyStates(res, lock)
+	return drifted
 }
 
 // selectContributions splits the run into the resources to contribute, the
@@ -362,14 +376,14 @@ func selectContributions(d *Descriptor, lock *Lock, names []string) (todo, orpha
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
-	diverged := func(res Resource) bool { return lock != nil && d.state(res, lock) == StateDrifted }
+	diverged := func(res Resource) bool { return len(driftedCopies(d, lock, res)) > 0 }
 
 	if len(names) == 0 {
 		for _, res := range resources {
 			if !diverged(res) {
 				continue
 			}
-			if why := notContributable(d, res); why != "" {
+			if why := notContributable(d, lock, res); why != "" {
 				skipped = append(skipped, skip{res, why})
 			} else {
 				todo = append(todo, res)
@@ -415,7 +429,7 @@ func selectContributions(d *Descriptor, lock *Lock, names []string) (todo, orpha
 		}
 	}
 	for _, res := range picked {
-		if why := notContributable(d, res); why != "" {
+		if why := notContributable(d, lock, res); why != "" {
 			return nil, nil, nil, nil, errf(ExitConfig, "not-contributable", "%s %s is not contributable: %s", res.Type, res.Name, why)
 		}
 		if diverged(res) {

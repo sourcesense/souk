@@ -119,6 +119,45 @@ func TestContributeSendsADivergedSkillToItsRegistryAsOneBranch(t *testing.T) {
 	}
 }
 
+// A committed skill on a codex machine has a copy for codex and one for
+// commit_harnesses: contribute sends the edit to the first, and names the other
+// as not contributable from here.
+func TestContributeReadsOnlyTheCopyOfTheMachineHarness(t *testing.T) {
+	notty(t)
+	for _, tc := range []struct {
+		edited string
+		sent   bool
+	}{{AgentsSkillsDir, true}, {DefaultSkillsDir, false}} {
+		url := gitRegistry(t, map[string]string{"skills/alpha/SKILL.md": contribSkill})
+		dir, _, _ := gitProject(t, url, "commit: true\nskills:\n  - source: default\n    include: [skills/alpha]\n")
+		writeLocal(t, dir, "harness: codex\n")
+		syncOK(t, dir)
+		writeAt(t, dir, tc.edited+"/alpha/SKILL.md", strings.Replace(contribSkill, "line two", "line two edited", 1))
+		code, out, errOut := run(t, "-C", dir, "contribute", "--yes")
+		if code != ExitOK {
+			t.Fatalf("%s: exit = %d (%q)", tc.edited, code, errOut)
+		}
+		if got := branches(t, url) != ""; got != tc.sent {
+			t.Fatalf("%s: branch pushed = %v, want %v:\n%s", tc.edited, got, tc.sent, out)
+		}
+		if tc.sent {
+			continue
+		}
+		if !strings.Contains(out, "the edit is in .claude/skills/alpha") || !strings.Contains(out, "souk harness use") {
+			t.Fatalf("output: %s", out)
+		}
+		if code, _, _ := run(t, "-C", dir, "contribute", "--yes", "alpha"); code != ExitConfig {
+			t.Fatalf("naming it: exit = %d, want %d", code, ExitConfig)
+		}
+		// back on the harness the edited copy is written for, it is sent
+		mustRun(t, "-C", dir, "harness", "use", "claude")
+		mustRun(t, "-C", dir, "contribute", "--yes")
+		if branches(t, url) == "" {
+			t.Fatal("the edit was not sent after switching to claude")
+		}
+	}
+}
+
 func TestContributeOnlyProposesWhatDoctorCallsDiverged(t *testing.T) {
 	notty(t)
 	dir, url, _ := contribProject(t)

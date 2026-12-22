@@ -279,7 +279,7 @@ func (dc *doctorRun) coherence() {
 			dc.bundleState(res)
 			continue
 		}
-		for _, line := range dc.d.skipped(res) {
+		if line := dc.d.skipped(res); line != "" {
 			dc.diag(LevelInfo, "skipped-resource", res.Name, "%s", line)
 		}
 		missing, drifted := dc.d.copyStates(res, dc.lock)
@@ -289,12 +289,17 @@ func (dc *doctorRun) coherence() {
 				"%s %q is declared in %s but missing from %s; run `souk sync`",
 				res.Type, res.Name, DescriptorName, strings.Join(missing, ", "))
 		case len(drifted) > 0:
+			keep := "souk contribute           (keep the change: push it to the registry as a branch)"
+			if !dc.d.activeIn(res, drifted) {
+				keep = fmt.Sprintf("souk harness use <name>   (%s is not the copy written for %s: contribute from a harness it is written for)",
+					strings.Join(drifted, ", "), dc.d.Harness.name)
+			}
 			dc.diag(LevelWarning, "digest-drifted", res.Name,
 				"%s %q differs from the digest %s records: the next sync overwrites it, with a visible diff in git\n"+
 					"         -> souk sync --restore       (restore it now)\n"+
-					"         -> souk contribute           (keep the change: push it to the registry as a branch)\n"+
+					"         -> %s\n"+
 					"         -> or drop the entry and declare `unmanaged: [%s]`",
-				res.Type, res.Name, LockName, registryPath(res.Type, res.Name))
+				res.Type, res.Name, LockName, keep, registryPath(res.Type, res.Name))
 		}
 	}
 
@@ -363,7 +368,7 @@ func (dc *doctorRun) registryContents() {
 // shadowing is the only place souk looks inside the user's home, read-only: a
 // harness loads the user and the project resources together, so two homonyms
 // behave in a way that depends on the machine and is invisible from the
-// project. The home directories are those the machine's harnesses read. An
+// project. The home directories are those the machine's harness reads. An
 // absent or unreadable home is skipped in silence.
 func (dc *doctorRun) shadowing() {
 	home, err := userHome()
@@ -372,7 +377,7 @@ func (dc *doctorRun) shadowing() {
 	}
 	for _, res := range dc.res {
 		var found []string
-		for _, dir := range homeDirs(res.Type, dc.d.Harnesses) {
+		for _, dir := range dc.d.Harness.loads(res.Type, true) {
 			p := filepath.Join(home, filepath.FromSlash(dir), res.Name)
 			if _, err := os.Stat(p); err == nil {
 				found = append(found, p)

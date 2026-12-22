@@ -47,11 +47,11 @@
   harness. A project that deletes a block gets it back at the next sync:
   `souk` cannot tell "deleted on purpose" from "never written". Everything outside the markers
   survives byte for byte.
-- **Rules and plugins reach Claude Code only.** Skills go to every harness of the machine, but a
+- **Rules and plugins reach Claude Code only.** Skills reach every harness, but a
   plugin is a Claude Code plugin, and only Claude Code reads rules from a directory: Codex and the
   others read instructions from `AGENTS.md`, a user's file of prose, and souk's marked blocks sit
   in configuration files, never in prose the project writes. Every other harness skips them, and
-  `sync` says so, one line per resource and harness (`doctor` repeats it as an info line):
+  `sync` says so, one line per resource (`doctor` repeats it as an info line):
   `skipped plugin polaris-quality for codex: codex does not load Claude Code plugins`,
   `skipped rule commit-style for codex: codex does not load rules`. A custom harness with `rules:`
   in `.souk/local.yaml` receives the rules too.
@@ -60,6 +60,7 @@
   one.
 - **No npm or other package registry as a source.** It would bring a second versioning model
   (semver, ranges, dist-tags) next to the git ref, which is deliberately the only one.
-- **One per-machine choice: the harnesses.** The descriptor is committed and shared, and says what
-  the project needs; `.souk/local.yaml`, never committed, says only which harnesses receive it.
+- **One per-machine choice: the harness.** The descriptor is committed and shared, and says what
+  the project needs; `.souk/local.yaml`, never committed, says only which harness receives it. A machine has
+  one at a time: `souk harness use` switches.
   `souk` is scoped to the project and never writes in the user's home.

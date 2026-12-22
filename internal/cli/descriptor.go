@@ -101,9 +101,9 @@ type Descriptor struct {
 	// CommitHarnesses is the top-level `commit_harnesses:`, `[claude]` when
 	// absent: the harnesses a committed resource is written for on every machine.
 	CommitHarnesses []harness
-	// Harnesses are this machine's, from `.souk/local.yaml`: not part of
+	// Harness is this machine's, from `.souk/local.yaml`: not part of
 	// souk.yaml, and never of the lock.
-	Harnesses []harness
+	Harness harness
 }
 
 // Registry is one declared alias: where it points, and the ref every entry
@@ -260,7 +260,7 @@ func parseDescriptor(b []byte, root string) (*Descriptor, error) {
 		ResourcesDir:    DefaultResourcesDir,
 		Registries:      map[string]Registry{},
 		Commit:          false,
-		CommitHarnesses: defaultHarnesses(),
+		CommitHarnesses: []harness{defaultHarness()},
 	}
 	// The version gate runs first: an unknown version must say "update souk"
 	// rather than complain about keys this build happens not to know.
@@ -322,7 +322,7 @@ func parseDescriptor(b []byte, root string) (*Descriptor, error) {
 			return nil, err
 		}
 	}
-	if d.Harnesses, err = loadHarnesses(root); err != nil {
+	if d.Harness, err = loadHarness(root); err != nil {
 		return nil, err
 	}
 	return d, nil
@@ -349,7 +349,7 @@ func decodeCommitHarnesses(val *yaml.Node) ([]harness, error) {
 		}
 	}
 	if len(out) == 0 {
-		return defaultHarnesses(), nil
+		return []harness{defaultHarness()}, nil
 	}
 	return out, nil
 }
@@ -372,8 +372,8 @@ func refuseManagedDirs(pairs []nodePair) error {
 		return nil
 	}
 	return errf(ExitConfig, "retired-key",
-		"%s:%d: skills_dir and rules_dir are no longer souk keys: each machine names its harnesses in %s. "+
-			"Remove them and put this in %s:\n\nharnesses:\n  - name: custom\n    skills: %s\n    rules: %s",
+		"%s:%d: skills_dir and rules_dir are no longer souk keys: each machine names its harness in %s. "+
+			"Remove them and put this in %s:\n\nharness:\n  name: custom\n  skills: %s\n  rules: %s",
 		DescriptorName, line, LocalName, LocalName, dirs["skills_dir"], dirs["rules_dir"])
 }
 
