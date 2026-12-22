@@ -83,6 +83,7 @@ func TestDocsDescribeBundles(t *testing.T) {
 		// P3: the verbs.
 		{"../../docs/commands.md", []string{
 			"souk bundles ls", "souk bundles ls -a", "souk bundles add", "souk bundles rm",
+			"souk harnesses ls", "souk harnesses add", "souk harnesses rm",
 		}},
 		// P4: zero to a `task -l` that lists a bundle's tasks.
 		{"../../docs/getting-started.md", []string{
@@ -158,6 +159,102 @@ func TestDocsCarryNoLocalRegistryVocabulary(t *testing.T) {
 				t.Errorf("%s:%d still sends the user to a local registry (%q): %s",
 					filepath.Base(page), i+1, m, strings.TrimSpace(line))
 			}
+		}
+	}
+}
+
+// Souk 3.0.0 moved destinations from the descriptor to the machine's harnesses
+// and kept managed resources out of git by default (ADR-0015). The tests below
+// keep the pages a user reads as current on that model: SPEC.md included,
+// CHANGELOG.md excluded, because the 3.0.0 entry has to name what it removed.
+func harnessPages(t *testing.T) []string {
+	return append(docsPages(t), "../../SPEC.md")
+}
+
+// TestDocsNameNoManagedDirKeys: `skills_dir` and `rules_dir` are refused by
+// every command, so a page that still shows them teaches a descriptor that
+// does not load.
+func TestDocsNameNoManagedDirKeys(t *testing.T) {
+	retired := regexp.MustCompile(`skills_dir|rules_dir`)
+	for _, page := range harnessPages(t) {
+		for i, line := range strings.Split(readDoc(t, page), "\n") {
+			if m := retired.FindString(line); m != "" {
+				t.Errorf("%s:%d still names %s: %s", filepath.Base(page), i+1, m, strings.TrimSpace(line))
+			}
+		}
+	}
+}
+
+// TestDocsDoNotCommitByDefault: `commit:` defaults to false; no page may still
+// say the managed tree goes into git unless the project asks for it.
+func TestDocsDoNotCommitByDefault(t *testing.T) {
+	retired := regexp.MustCompile(`(?i)managed resources are committed|committed by default|default true|committato \(default`)
+	for _, page := range harnessPages(t) {
+		for i, line := range strings.Split(readDoc(t, page), "\n") {
+			if m := retired.FindString(line); m != "" {
+				t.Errorf("%s:%d still commits managed resources by default (%q): %s",
+					filepath.Base(page), i+1, m, strings.TrimSpace(line))
+			}
+		}
+	}
+}
+
+// TestDocsDescribeHarnesses: each page owes the harness model the part of it a
+// user meets there.
+func TestDocsDescribeHarnesses(t *testing.T) {
+	for _, tc := range []struct {
+		page  string
+		needs []string
+	}{
+		{"../../README.md", []string{
+			".souk/local.yaml", "souk harnesses add", "commit_harnesses", "commit: true", "souk sync",
+		}},
+		{"../../docs/getting-started.md", []string{
+			"git clone", "souk harnesses add codex", ".agents/skills", "skipped rule commit-style for codex",
+		}},
+		{"../../docs/file-formats.md", []string{
+			".souk/local.yaml", "commit_harnesses", "commit: true", "custom", ".git/info/exclude", "/.souk/local.yaml",
+		}},
+		{"../../docs/commands.md", []string{
+			"git rm -r --cached", "skipped plugin", "souk: info: skipped",
+		}},
+		{"../../docs/ci.md", []string{
+			"commit: true", "commit_harnesses",
+		}},
+		{"../../docs/limits.md", []string{
+			"does not load Claude Code plugins", "does not load rules",
+		}},
+		{"../../SPEC.md", []string{
+			".souk/local.yaml", "commit_harnesses", "harness",
+		}},
+	} {
+		body := readDoc(t, tc.page)
+		for _, want := range tc.needs {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s does not mention %q", filepath.Base(tc.page), want)
+			}
+		}
+	}
+	if strings.Contains(readDoc(t, "../../docs/limits.md"), "multi-target") {
+		t.Error("limits.md still lists no multi-target: harnesses replaced it")
+	}
+}
+
+// TestChangelogListsTheBreakingChangesOf300 is the one place the removed keys
+// are named.
+func TestChangelogListsTheBreakingChangesOf300(t *testing.T) {
+	body := readDoc(t, "../../CHANGELOG.md")
+	start := strings.Index(body, "\n## 3.0.0")
+	if start < 0 {
+		t.Fatal("CHANGELOG.md has no 3.0.0 entry")
+	}
+	entry := body[start+1:]
+	if end := strings.Index(entry[1:], "\n## "); end >= 0 {
+		entry = entry[:end+1]
+	}
+	for _, want := range []string{"### Breaking", "commit:", "skills_dir", "rules_dir", ".souk/local.yaml", "commit_harnesses", "souk harnesses"} {
+		if !strings.Contains(entry, want) {
+			t.Errorf("the 3.0.0 entry does not mention %q", want)
 		}
 	}
 }

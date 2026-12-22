@@ -2,6 +2,7 @@ package cli
 
 import (
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -11,32 +12,94 @@ import (
 // block in it lists the resources kept out of git.
 const GitignoreName = ".gitignore"
 
-// ignored is the exact path of every managed resource not committed, as a
-// root-anchored `.gitignore` pattern, sorted so the block is stable.
+// excludeName is how `.git/info/exclude` is named in a plan and a message.
+const excludeName = ".git/info/exclude"
+
+// ignored is the exact path of every managed resource not committed, and of
+// every committed one outside the directories covering commit_harnesses, as a
+// root-anchored `.gitignore` pattern, plus the machine's own `.souk/local.yaml`,
+// sorted so the block is stable. It depends on the descriptor alone, never on
+// the machine's harnesses.
 func ignored(d *Descriptor, resources []Resource) []string {
+	out := []string{"/" + LocalName}
+	for _, r := range resources {
+		out = append(out, ignorePatterns(d, r)...)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// ignorePatterns are the lines of the managed block that name one resource:
+// one per directory souk can write it into for any harness, except those
+// covering commit_harnesses when it is committed.
+func ignorePatterns(d *Descriptor, r Resource) []string {
+	var out []string
+	for _, dir := range writableDirs(r.Type) {
+		if !r.Commit || !slices.Contains(typeDirs(r.Type, d.CommitHarnesses), dir) {
+			out = append(out, ignoreLine(dir, r.Name))
+		}
+	}
+	return out
+}
+
+// ignoreLine is the root-anchored ignore-file line naming the resource name
+// under dir.
+func ignoreLine(dir, name string) string {
+	return "/" + path.Join(dir, name) + "/"
+}
+
+// committedPatterns name a committed resource's paths in the directories
+// covering commit_harnesses: the ones the managed block must never list.
+func committedPatterns(d *Descriptor, r Resource) []string {
+	var out []string
+	for _, dir := range typeDirs(r.Type, d.CommitHarnesses) {
+		out = append(out, ignoreLine(dir, r.Name))
+	}
+	return out
+}
+
+// excludedPaths are the lines of the marked block of `.git/info/exclude`: every
+// resource's path in the directories of the machine's custom harnesses,
+// anchored at the work tree, whose top prefix is the project's path in.
+func excludedPaths(d *Descriptor, resources []Resource, prefix string) []string {
 	var out []string
 	for _, r := range resources {
-		if !r.Commit {
-			out = append(out, ignorePattern(d, r))
+		for _, dir := range d.customDirs(r.Type) {
+			out = append(out, ignoreLine(path.Join(prefix, dir), r.Name))
 		}
 	}
 	slices.Sort(out)
 	return out
 }
 
-// ignorePattern is the line of the managed block that names one resource.
-func ignorePattern(d *Descriptor, r Resource) string {
-	return "/" + rel(d.Root, d.dest(r)) + "/"
+// excludeFile is the clone's `.git/info/exclude`, as git names it (a worktree
+// shares its main checkout's), and the project's path inside the work tree.
+// Outside a git repository there is none.
+func excludeFile(root string) (file, prefix string) {
+	file, err := git(root, "rev-parse", "--git-path", "info/exclude")
+	if err != nil {
+		return "", ""
+	}
+	prefix, _ = git(root, "rev-parse", "--show-prefix")
+	if !filepath.IsAbs(file) {
+		file = filepath.Join(root, file)
+	}
+	return file, prefix
 }
 
-// gitignorePlan is what `.gitignore` should become: the block between the
+// gitignorePlan is what `.gitignore` should become.
+func gitignorePlan(root string, paths []string) ([]byte, string, error) {
+	return blockFilePlan(filepath.Join(root, GitignoreName), GitignoreName, paths)
+}
+
+// blockFilePlan is what an ignore file should become: the block between the
 // markers rewritten with paths, or taken out when paths is empty. Everything
 // outside the markers is kept byte for byte, and the file itself always stays.
-func gitignorePlan(root string, paths []string) ([]byte, string, error) {
-	b, err := os.ReadFile(filepath.Join(root, GitignoreName))
+func blockFilePlan(file, name string, paths []string) ([]byte, string, error) {
+	b, err := os.ReadFile(file)
 	exists := err == nil
 	if err != nil && !os.IsNotExist(err) {
-		return nil, "", errf(ExitConfig, "unreadable-gitignore", "cannot read %s: %v", GitignoreName, err)
+		return nil, "", errf(ExitConfig, "unreadable-gitignore", "cannot read %s: %v", name, err)
 	}
 	text := string(b)
 	var block string
@@ -84,18 +147,47 @@ func cutBlock(text string) (before, after string, ok bool) {
 
 // syncGitignore performs the plan.
 func syncGitignore(root string, paths []string) error {
-	out, action, err := gitignorePlan(root, paths)
+	return syncBlockFile(filepath.Join(root, GitignoreName), GitignoreName, paths)
+}
+
+// syncBlockFile performs the plan of an ignore file.
+func syncBlockFile(file, name string, paths []string) error {
+	out, action, err := blockFilePlan(file, name, paths)
 	if err != nil || action == ActionUnchanged {
 		return err
 	}
-	return writeFileAtomic(filepath.Join(root, GitignoreName), out, 0o644)
+	return writeFileAtomic(file, out, 0o644)
+}
+
+// excludedEntries are the paths the marked block of `.git/info/exclude` lists
+// under the project, project relative and without the trailing slash: where
+// the machine's custom harnesses wrote, as of the last sync.
+func excludedEntries(file, prefix string) []string {
+	var out []string
+	if file == "" {
+		return nil
+	}
+	for l := range blockLines(file) {
+		p, ok := strings.CutPrefix(strings.Trim(l, "/"), prefix)
+		if ok && p != "" && path.Clean(p) == p && strings.Contains(p, "/") && !strings.HasPrefix(p, "../") {
+			out = append(out, p)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // gitignoreBlock is the set of lines inside the managed block of `.gitignore`,
 // empty when there is no file or no block.
 func gitignoreBlock(root string) map[string]bool {
+	return blockLines(filepath.Join(root, GitignoreName))
+}
+
+// blockLines is the set of lines inside the marked block of an ignore file,
+// empty when there is no file or no block.
+func blockLines(file string) map[string]bool {
 	out := map[string]bool{}
-	b, err := os.ReadFile(filepath.Join(root, GitignoreName))
+	b, err := os.ReadFile(file)
 	if err != nil {
 		return out
 	}

@@ -21,8 +21,6 @@ const LockVersion = 1
 type Lock struct {
 	Version     int          `yaml:"version"`
 	GeneratedBy string       `yaml:"generated_by"`
-	SkillsDir   string       `yaml:"skills_dir"`
-	RulesDir    string       `yaml:"rules_dir"`
 	Sources     []LockSource `yaml:"sources,omitempty"`
 	Skills      []LockEntry  `yaml:"skills,omitempty"`
 	Plugins     []LockEntry  `yaml:"plugins,omitempty"`
@@ -68,30 +66,27 @@ type managed struct {
 	also []string
 }
 
-// managedResources lists what the lock tracks under root. A nil lock - no lock
-// on disk - tracks nothing, which is what makes an absent lock delete nothing.
-func (l *Lock) managedResources(root string) []managed {
+// managedResources lists what the lock tracks under the project of d. A nil
+// lock - no lock on disk - tracks nothing, which is what makes an absent lock
+// delete nothing.
+func (l *Lock) managedResources(d *Descriptor) []managed {
 	if l == nil {
 		return nil
 	}
 	var out []managed
-	for _, e := range l.Skills {
-		out = append(out, managed{name: e.Name, typ: TypeSkill,
-			dest: filepath.Join(root, filepath.FromSlash(l.SkillsDir), e.Name)})
-	}
-	for _, e := range l.Plugins {
-		out = append(out, managed{name: e.Name, typ: TypePlugin,
-			dest: filepath.Join(root, filepath.FromSlash(l.SkillsDir), e.Name)})
-	}
-	for _, e := range l.Rules {
-		out = append(out, managed{name: e.Name, typ: TypeRule,
-			dest: filepath.Join(root, filepath.FromSlash(l.RulesDir), e.Name)})
+	for _, typ := range []string{TypeSkill, TypePlugin, TypeRule} {
+		for _, e := range l.list(typ) {
+			for _, dir := range d.everyDir(typ) {
+				out = append(out, managed{name: e.Name, typ: typ,
+					dest: filepath.Join(d.Root, filepath.FromSlash(dir), e.Name)})
+			}
+		}
 	}
 	// A bundle occupies two trees, both under `.souk/bundles`, and nothing
 	// under the resources directory: what the project owns is never deleted
 	// because a line left the descriptor.
 	for _, e := range l.Bundles {
-		dest, also := bundleDests(root, e.Name)
+		dest, also := bundleDests(d.Root, e.Name)
 		out = append(out, managed{name: e.Name, typ: TypeBundle, dest: dest, also: also})
 	}
 	return out
@@ -180,14 +175,6 @@ func LoadLock(root string) (*Lock, error) {
 			"%s declares version %d, which this build does not understand: update souk",
 			LockName, l.Version)
 	}
-	// A lock written before the destinations were recorded still describes the
-	// defaults it was written with.
-	if l.SkillsDir == "" {
-		l.SkillsDir = DefaultSkillsDir
-	}
-	if l.RulesDir == "" {
-		l.RulesDir = DefaultRulesDir
-	}
 	return &l, nil
 }
 
@@ -245,12 +232,6 @@ func lockDiff(prev, next *Lock) []string {
 	var out []string
 	if prev.staleScaffolds {
 		out = append(out, LockName+" carries a scaffolds section, which souk no longer tracks: run `souk sync`")
-	}
-	if prev.SkillsDir != next.SkillsDir {
-		out = append(out, "skills_dir "+prev.SkillsDir+" -> "+next.SkillsDir)
-	}
-	if prev.RulesDir != next.RulesDir {
-		out = append(out, "rules_dir "+prev.RulesDir+" -> "+next.RulesDir)
 	}
 	out = append(out, entryDiff(TypeSkill, prev.Skills, next.Skills)...)
 	out = append(out, entryDiff(TypePlugin, prev.Plugins, next.Plugins)...)
@@ -329,10 +310,10 @@ func (l *Lock) Write(root string) (bool, error) {
 
 // lockDests is the set of managed destinations the given locks occupy: what
 // tells an orphan from a resource the tool tracks.
-func lockDests(root string, locks ...*Lock) map[string]bool {
+func lockDests(d *Descriptor, locks ...*Lock) map[string]bool {
 	known := map[string]bool{}
 	for _, l := range locks {
-		for _, m := range l.managedResources(root) {
+		for _, m := range l.managedResources(d) {
 			known[m.dest] = true
 		}
 	}

@@ -104,9 +104,24 @@ func scanRegistry(root, name string) (*registry, error) {
 	return r, nil
 }
 
-// underClaudeDir reports whether a slash-separated path lies in a `.claude/`.
-func underClaudeDir(p string) bool {
-	return slices.Contains(strings.Split(p, "/"), ".claude")
+// harnessDirs are the directories each harness of the table owns in a
+// project. In a registry they hold what it installs for itself, which is never
+// registry content.
+func harnessDirs() []string {
+	var out []string
+	for _, h := range harnessTable {
+		if h.own != "" {
+			out = append(out, h.own)
+		}
+	}
+	return out
+}
+
+// underHarnessDir reports whether a slash-separated path lies in a harness
+// directory.
+func underHarnessDir(p string) bool {
+	p = "/" + p + "/"
+	return slices.ContainsFunc(harnessDirs(), func(d string) bool { return strings.Contains(p, "/"+d+"/") })
 }
 
 // convention reports whether an entry of the type's directory is a resource of
@@ -301,8 +316,8 @@ func loadedSkills(root string, m manifest) []string {
 		}
 	}
 	// What a registry installs or keeps for itself is never registry content,
-	// even when a plugin.json points into its `.claude/`.
-	out = slices.DeleteFunc(out, underClaudeDir)
+	// even when a plugin.json points into a harness directory.
+	out = slices.DeleteFunc(out, underHarnessDir)
 	slices.Sort(out)
 	return slices.Compact(out)
 }

@@ -87,12 +87,36 @@ would create skill vendor-reviewer
 souk: error: the managed tree does not match souk.lock: 4 resources to reconcile
 ```
 
-This is the pull-request gate. It catches what `git diff --exit-code` cannot: a resource declared in
-`souk.yaml` that was never synced and committed.
+It judges the tree on disk, and a fresh checkout has none of the managed resources that are not
+committed, so there `--check` reports each as `would create`:
+
+```console
+$ souk sync --check
+would create skill changelog
+would create rule commit-style
+souk: error: the managed tree does not match souk.lock: 2 resources to reconcile
+```
+
+The pull-request gate is therefore `sync --frozen` followed by a clean `git status`. `--frozen`
+fails when the lock does not match the descriptor and writes the resources not committed, which
+`.gitignore` hides; anything committed that it had to rewrite - an edited bundle script, a
+committed resource out of step with the lock - is left as a change for `git status` to show:
 
 ```yaml
-- run: souk sync --check
+- run: souk sync --frozen
+- run: test -z "$(git status --porcelain)"
 ```
+
+```console
+$ echo "# local" >> .souk/bundles/scripts/projects/check.sh && git commit -qam drift
+$ souk sync --frozen
+updated bundle projects
+$ git status --short
+ M .souk/bundles/scripts/projects/check.sh
+```
+
+On a working copy that has run `souk sync`, `--check` alone is the gate, and the one to run locally
+before pushing.
 
 ### Bundles, and the one thing `--check` can never fail on
 
@@ -143,21 +167,32 @@ souk: error: souk.lock does not match souk.yaml: + skill release-notes
 ```
 
 Use it in a job that needs the artefacts actually present and must not be at the mercy of a branch
-that moved since the lock was written — a release build, a container image, an agent run. In a plain
-clone of a healthy project it is a no-op, because the managed tree is committed; it earns its keep
-when the tree is incomplete or the destinations are not committed.
+that moved since the lock was written — a release build, a container image, an agent run. In a fresh
+clone it writes every managed resource that is not committed, for the harnesses of the machine
+(`[claude]` without a `.souk/local.yaml`):
 
 ```console
-$ git clone … && cd clone && rm -rf .claude
+$ git clone -q souk-demo ci && cd ci
 $ souk sync --frozen
 created skill changelog
 created rule commit-style
-created skill release-notes
-created skill vendor-reviewer
 $ souk sync --check
 Everything is up to date.
 $ git status --short
 ```
+
+### An environment without souk
+
+A job that runs an agent but not souk - a cloud agent session, a hosted CI agent - sees only what
+is committed. `commit: true` in `souk.yaml`, at the top or on an entry, commits those resources,
+written on every machine for the harnesses in `commit_harnesses:` (`[claude]` when absent):
+
+```yaml
+commit: true
+commit_harnesses: [claude, codex]   # .claude/skills/ and .agents/skills/ are committed
+```
+
+For a committed resource `sync --check` is the whole gate, as the tree is in the checkout.
 
 Rule of thumb: **`--check` to validate, `--frozen` to build.** Neither prompts, and neither may make
 the lock say something new.

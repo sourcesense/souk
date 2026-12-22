@@ -216,9 +216,11 @@ func (dc *doctorRun) orphans() []managed { return projectOrphans(dc.d, dc.lock, 
 // projectOrphans are the resources under the managed destinations that neither
 // the resources nor the lock, when there is one, account for.
 func projectOrphans(d *Descriptor, lock *Lock, resources []Resource) []managed {
-	known := lockDests(d.Root, lock)
+	known := lockDests(d, lock)
 	for _, res := range resources {
-		known[d.dest(res)] = true
+		for _, dest := range d.dests(res) {
+			known[dest] = true
+		}
 	}
 	return orphans(d, known)
 }
@@ -262,10 +264,7 @@ func (dc *doctorRun) unmanageOrphans(ask bool) error {
 
 func (dc *doctorRun) coherence() {
 	for _, o := range dc.orphans() {
-		dir := dc.d.SkillsDir
-		if o.typ == TypeRule {
-			dir = dc.d.RulesDir
-		}
+		dir := path.Dir(rel(dc.d.Root, o.dest))
 		dc.diag(LevelWarning, "orphan-resource", o.name,
 			"%s %q is under %s but not declared in %s\n"+
 				"         -> declare it as the project's own, and souk leaves it alone:\n"+
@@ -280,12 +279,16 @@ func (dc *doctorRun) coherence() {
 			dc.bundleState(res)
 			continue
 		}
-		switch dc.d.state(res, dc.lock) {
-		case StateMissing:
+		for _, line := range dc.d.skipped(res) {
+			dc.diag(LevelInfo, "skipped-resource", res.Name, "%s", line)
+		}
+		missing, drifted := dc.d.copyStates(res, dc.lock)
+		switch {
+		case len(missing) > 0:
 			dc.diag(LevelError, "resource-missing", res.Name,
 				"%s %q is declared in %s but missing from %s; run `souk sync`",
-				res.Type, res.Name, DescriptorName, rel(dc.d.Root, dc.d.dest(res)))
-		case StateDrifted:
+				res.Type, res.Name, DescriptorName, strings.Join(missing, ", "))
+		case len(drifted) > 0:
 			dc.diag(LevelWarning, "digest-drifted", res.Name,
 				"%s %q differs from the digest %s records: the next sync overwrites it, with a visible diff in git\n"+
 					"         -> souk sync --restore       (restore it now)\n"+
@@ -293,6 +296,21 @@ func (dc *doctorRun) coherence() {
 					"         -> or drop the entry and declare `unmanaged: [%s]`",
 				res.Type, res.Name, LockName, registryPath(res.Type, res.Name))
 		}
+	}
+
+	exclude, prefix := excludeFile(dc.d.Root)
+	for _, c := range leftoverCopies(dc.d, dc.lock, dc.res, excludedEntries(exclude, prefix)) {
+		p := rel(dc.d.Root, c.dest)
+		if c.drifted {
+			dc.diag(LevelWarning, "leftover-copy", c.res.Name,
+				"%s %q is still at %s, which this machine no longer writes, and differs from the digest %s records: sync leaves it in place\n"+
+					"         -> delete it by hand once the change is kept elsewhere",
+				c.res.Type, c.res.Name, p, LockName)
+			continue
+		}
+		dc.diag(LevelWarning, "leftover-copy", c.res.Name,
+			"%s %q is still at %s, which this machine no longer writes; run `souk sync` to delete it",
+			c.res.Type, c.res.Name, p)
 	}
 
 	dc.unmanagedState()
@@ -311,14 +329,14 @@ func (dc *doctorRun) unmanagedState() {
 		if dc.d.unmanagedState(typ, name) != StateMissing {
 			continue
 		}
-		dir := dc.d.SkillsDir
-		if typ == TypeRule {
-			dir = dc.d.RulesDir
+		var at []string
+		for _, dir := range dc.d.dirs(typ) {
+			at = append(at, path.Join(dir, name))
 		}
 		dc.diag(LevelWarning, "unmanaged-missing", name,
 			"%s %q is declared unmanaged in %s but there is nothing at %s\n"+
 				"         -> restore the directory, or drop the line: souk cannot install it",
-			typ, name, DescriptorName, path.Join(dir, name))
+			typ, name, DescriptorName, strings.Join(at, ", "))
 	}
 }
 
@@ -342,32 +360,33 @@ func (dc *doctorRun) registryContents() {
 	}
 }
 
-// shadowing is the only place souk looks inside ~/.claude/, read-only: Claude
-// Code loads the user and the project resources together, so two homonyms
+// shadowing is the only place souk looks inside the user's home, read-only: a
+// harness loads the user and the project resources together, so two homonyms
 // behave in a way that depends on the machine and is invisible from the
-// project. An absent or unreadable home is skipped in silence.
+// project. The home directories are those the machine's harnesses read. An
+// absent or unreadable home is skipped in silence.
 func (dc *doctorRun) shadowing() {
 	home, err := userHome()
 	if err != nil || home == "" {
 		return
 	}
 	for _, res := range dc.res {
-		if res.Type == TypeBundle {
-			continue // a bundle is a Taskfile under .souk/; Claude Code never loads it
+		var found []string
+		for _, dir := range homeDirs(res.Type, dc.d.Harnesses) {
+			p := filepath.Join(home, filepath.FromSlash(dir), res.Name)
+			if _, err := os.Stat(p); err == nil {
+				found = append(found, p)
+			}
 		}
-		p := filepath.Join(home, ".claude", "skills", res.Name)
-		if res.Type == TypeRule {
-			p = filepath.Join(home, ".claude", "rules", res.Name)
-		}
-		if _, err := os.Stat(p); err != nil {
+		if len(found) == 0 {
 			continue
 		}
 		dc.diag(LevelWarning, "shadowed-resource", res.Name,
 			"%s %q is installed at user level too\n"+
 				"           project: %s\n"+
 				"           user:    %s\n"+
-				"         -> rename the project one with `as`; souk does not touch ~/.claude/",
-			res.Type, res.Name, rel(dc.d.Root, dc.d.dest(res)), p)
+				"         -> rename the project one with `as`; souk does not touch the user's home",
+			res.Type, res.Name, dc.d.relDests(res), strings.Join(found, ", "))
 	}
 }
 
@@ -406,12 +425,6 @@ func (dc *doctorRun) lockState() {
 // registry and the tree, which have their own checks.
 func lockIncoherence(d *Descriptor, lock *Lock, res []Resource) []string {
 	var out []string
-	if lock.SkillsDir != d.SkillsDir {
-		out = append(out, "skills_dir "+lock.SkillsDir+" -> "+d.SkillsDir)
-	}
-	if lock.RulesDir != d.RulesDir {
-		out = append(out, "rules_dir "+lock.RulesDir+" -> "+d.RulesDir)
-	}
 	want := map[string][]LockEntry{}
 	for _, r := range res {
 		want[r.Type] = append(want[r.Type], LockEntry{Name: r.Name, Source: lockSource(r.Source), Path: r.Path})
@@ -435,34 +448,40 @@ func (dc *doctorRun) artefacts() {
 	dc.caseCollisions()
 	for _, res := range dc.res {
 		dc.registrySymlinks(res)
-		dest := dc.d.dest(res)
-		if _, err := os.Lstat(dest); err != nil {
-			continue // already an error: the resource is missing
+		for _, dest := range dc.d.dests(res) {
+			dc.artefact(res, dest)
 		}
-		dc.unsafePaths(res, dest)
-		if res.Type == TypeRule {
-			dc.rule(res, dest)
-			continue
-		}
-		if res.Type == TypeBundle {
-			// A bundle publishes a Taskfile, not a manifest, so there is no
-			// frontmatter to judge. Its managed zone is two paths - the
-			// taskfile `dest` already named, and the scripts directory beside
-			// it - and nothing under `<resources_dir>/` is walked: the project
-			// owns that, and souk does not report on it.
-			_, also := bundleDests(dc.d.Root, res.Name)
-			for _, p := range also {
-				dc.unsafePaths(res, p)
-			}
-			continue
-		}
-		if res.Type == TypePlugin {
-			dc.plugin(res, dest)
-			continue
-		}
-		dc.skill(res, dest)
 	}
 	dc.loadedTwice()
+}
+
+// artefact checks the copy of a resource at one of its destinations.
+func (dc *doctorRun) artefact(res Resource, dest string) {
+	if _, err := os.Lstat(dest); err != nil {
+		return // already an error: the resource is missing
+	}
+	dc.unsafePaths(res, dest)
+	if res.Type == TypeRule {
+		dc.rule(res, dest)
+		return
+	}
+	if res.Type == TypeBundle {
+		// A bundle publishes a Taskfile, not a manifest, so there is no
+		// frontmatter to judge. Its managed zone is two paths - the
+		// taskfile `dest` already named, and the scripts directory beside
+		// it - and nothing under `<resources_dir>/` is walked: the project
+		// owns that, and souk does not report on it.
+		_, also := bundleDests(dc.d.Root, res.Name)
+		for _, p := range also {
+			dc.unsafePaths(res, p)
+		}
+		return
+	}
+	if res.Type == TypePlugin {
+		dc.plugin(res, dest)
+		return
+	}
+	dc.skill(res, dest)
 }
 
 // pluginRoot is how a plugin's hooks and MCP servers name a file of their own.
@@ -540,7 +559,8 @@ func (dc *doctorRun) caseCollisions() {
 	for _, typ := range []string{TypeSkill, TypeRule} {
 		seen := map[string]string{}
 		for _, m := range destinations(dc.d, typ) {
-			k := strings.ToLower(m.name)
+			// a collision is within one directory: the same name in two is a copy
+			k := filepath.Dir(m.dest) + "\x00" + strings.ToLower(m.name)
 			if prev, dup := seen[k]; dup {
 				dc.diag(LevelError, "case-collision", m.name,
 					"%ss %q and %q differ only by case and collide on a case-insensitive filesystem",
@@ -757,7 +777,7 @@ func (dc *doctorRun) bundleState(res Resource) {
 	case StateMissing:
 		dc.diag(LevelError, "resource-missing", res.Name,
 			"bundle %q is declared in %s but %s is missing; run `souk sync`",
-			res.Name, DescriptorName, rel(dc.d.Root, dc.d.dest(res)))
+			res.Name, DescriptorName, dc.d.relDests(res))
 	case StateDrifted:
 		dc.diag(LevelWarning, "digest-drifted", res.Name,
 			"bundle %q: the managed zone under %s is not what %s pins: the next sync overwrites it\n%s"+
@@ -916,13 +936,15 @@ func (dc *doctorRun) reachability() {
 func (dc *doctorRun) executables() []string {
 	var out []string
 	for _, res := range dc.res {
-		t, err := readResource(dc.d, res)
-		if err != nil {
-			continue
-		}
-		for _, f := range t {
-			if f.exec {
-				out = append(out, rel(dc.d.Root, filepath.Join(dc.d.treeRoot(res), filepath.FromSlash(f.path))))
+		for _, dest := range dc.d.dests(res) {
+			t, err := readAt(dc.d, res, dest)
+			if err != nil {
+				continue
+			}
+			for _, f := range t {
+				if f.exec {
+					out = append(out, rel(dc.d.Root, filepath.Join(dc.d.treeRoot(res, dest), filepath.FromSlash(f.path))))
+				}
 			}
 		}
 	}
@@ -938,20 +960,35 @@ func (dc *doctorRun) executables() []string {
 func (dc *doctorRun) fixable() []Diagnostic {
 	var out []Diagnostic
 	for _, res := range dc.uncommittedInIndex() {
-		dest := rel(dc.d.Root, dc.d.dest(res))
+		paths := dc.tracked(res)
+		what := "is not committed"
+		if res.Commit {
+			what = "is committed only for commit_harnesses"
+		}
 		out = append(out, Diagnostic{Level: LevelWarning, Code: "uncommitted-resource-tracked", Resource: res.Name,
-			Message: fmt.Sprintf("%s %q has commit: false but git tracks %s, so the next commit still carries it\n"+
-				"         -> souk doctor --fix          (git rm --cached, the files stay on disk)", res.Type, res.Name, dest)})
+			Message: fmt.Sprintf("%s %q %s but git tracks %s, so the next commit still carries it\n"+
+				"         -> git rm -r --cached %s\n"+
+				"         -> souk doctor --fix          (runs it, the files stay on disk)",
+				res.Type, res.Name, what, strings.Join(paths, ", "), strings.Join(paths, " "))})
 	}
 	listed := gitignoreBlock(dc.d.Root)
 	for _, res := range dc.res {
-		if p := ignorePattern(dc.d, res); res.Commit && listed[p] {
+		if !res.Commit {
+			continue
+		}
+		var hit []string
+		for _, p := range committedPatterns(dc.d, res) {
+			if listed[p] {
+				hit = append(hit, p)
+			}
+		}
+		if len(hit) > 0 {
 			out = append(out, Diagnostic{Level: LevelWarning, Code: "committed-resource-ignored", Resource: res.Name,
 				Message: fmt.Sprintf("%s %q is committed but the souk block in %s ignores %s, so git never sees it\n"+
-					"         -> souk doctor --fix          (rewrites the block)", res.Type, res.Name, GitignoreName, p)})
+					"         -> souk doctor --fix          (rewrites the block)", res.Type, res.Name, GitignoreName, strings.Join(hit, ", "))})
 		}
 	}
-	if convertsNewlines(dc.d.Root) && !hasTextAttribute(dc.d.Root, dc.managedDirs()) {
+	if convertsNewlines(dc.d.Root) && !hasTextAttribute(dc.d.Root, managedDirs(dc.d)) {
 		out = append(out, Diagnostic{Level: LevelWarning, Code: "gitattributes-missing-text",
 			Message: fmt.Sprintf("git may convert the newlines of the managed tree, which makes every digest diverge\n"+
 				"         -> souk doctor --fix          (adds %s to .gitattributes)",
@@ -993,15 +1030,12 @@ func (dc *doctorRun) fix() error {
 	return nil
 }
 
-// uncommittedInIndex are the `commit: false` resources git still has in its
-// index.
+// uncommittedInIndex are the resources git still has in its index at a path
+// they are kept out of git at.
 func (dc *doctorRun) uncommittedInIndex() []Resource {
 	var out []Resource
 	for _, res := range dc.res {
-		if res.Commit {
-			continue
-		}
-		if files, err := git(dc.d.Root, "ls-files", "--", rel(dc.d.Root, dc.d.dest(res))); err == nil && files != "" {
+		if dc.tracked(res) != nil {
 			out = append(out, res)
 		}
 	}
@@ -1014,13 +1048,31 @@ func (dc *doctorRun) untrack(name string) error {
 		if res.Name != name {
 			continue
 		}
-		dest := rel(dc.d.Root, dc.d.dest(res))
-		if _, err := git(dc.d.Root, "rm", "-r", "--cached", "--quiet", "--", dest); err != nil {
-			return errf(ExitConfig, "git-failed", "cannot untrack %s: %v", dest, err)
+		for _, dest := range dc.tracked(res) {
+			if _, err := git(dc.d.Root, "rm", "-r", "--cached", "--quiet", "--", dest); err != nil {
+				return errf(ExitConfig, "git-failed", "cannot untrack %s: %v", dest, err)
+			}
+			dc.r.Printf("untracked %s", dest)
 		}
-		dc.r.Printf("untracked %s", dest)
 	}
 	return nil
+}
+
+// tracked are the paths of a resource kept out of git that git has in its
+// index, project relative: every directory souk can write it into, except
+// those covering commit_harnesses when it is committed.
+func (dc *doctorRun) tracked(res Resource) []string {
+	var out []string
+	for _, dir := range dc.d.everyDir(res.Type) {
+		if res.Commit && slices.Contains(typeDirs(res.Type, dc.d.CommitHarnesses), dir) {
+			continue
+		}
+		p := path.Join(dir, res.Name)
+		if files, err := git(dc.d.Root, "ls-files", "--", p); err == nil && files != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // addTextAttribute appends the missing `-text` patterns to .gitattributes,
@@ -1032,25 +1084,36 @@ func (dc *doctorRun) addTextAttribute() error {
 	if body != "" && !strings.HasSuffix(body, "\n") {
 		body += "\n"
 	}
+	var added []string
 	for _, p := range textPatterns(dc.d) {
+		if hasTextAttribute(dc.d.Root, []string{strings.TrimSuffix(p, "/** -text")}) {
+			continue
+		}
 		body += p + "\n"
+		added = append(added, p)
 	}
 	if err := writeFileAtomic(path, []byte(body), 0o644); err != nil {
 		return err
 	}
-	dc.r.Printf("added %s to .gitattributes", strings.Join(textPatterns(dc.d), " and "))
+	dc.r.Printf("added %s to .gitattributes", strings.Join(added, " and "))
 	return nil
 }
 
-// textPatterns are the `-text` lines the project needs: one per managed
-// destination, collapsed to `.claude/** -text` when both are at their defaults.
+// textPatterns are the `-text` lines the project needs: one per directory souk
+// writes on this machine, with `.claude/skills` and `.claude/rules` collapsed
+// to `.claude/** -text` when both are among them.
 func textPatterns(d *Descriptor) []string {
-	if d.SkillsDir == DefaultSkillsDir && d.RulesDir == DefaultRulesDir {
-		return []string{".claude/** -text"}
-	}
-	out := []string{d.SkillsDir + "/** -text"}
-	if d.RulesDir != d.SkillsDir {
-		out = append(out, d.RulesDir+"/** -text")
+	dirs := managedDirs(d)
+	pair := slices.Contains(dirs, DefaultSkillsDir) && slices.Contains(dirs, DefaultRulesDir)
+	var out []string
+	for _, dir := range dirs {
+		switch {
+		case pair && dir == DefaultSkillsDir:
+			out = append(out, ".claude/** -text")
+		case pair && dir == DefaultRulesDir:
+		default:
+			out = append(out, dir+"/** -text")
+		}
 	}
 	return out
 }
@@ -1072,12 +1135,26 @@ func hasTextAttribute(root string, dirs []string) bool {
 
 // ------------------------------------------------------------------ helpers
 
-// managedDirs are the two destinations, project relative and slash separated.
-func (dc *doctorRun) managedDirs() []string {
-	if dc.d.SkillsDir == dc.d.RulesDir {
-		return []string{dc.d.SkillsDir}
+// managedDirs are the distinct directories skills and rules are materialised
+// into, project relative and slash separated.
+func managedDirs(d *Descriptor) []string {
+	var out []string
+	for _, dir := range append(d.dirs(TypeSkill), d.dirs(TypeRule)...) {
+		if !slices.Contains(out, dir) {
+			out = append(out, dir)
+		}
 	}
-	return []string{dc.d.SkillsDir, dc.d.RulesDir}
+	return out
+}
+
+// relDests are a resource's destinations, project relative, as one message
+// fragment.
+func (d *Descriptor) relDests(res Resource) string {
+	var out []string
+	for _, dest := range d.dests(res) {
+		out = append(out, rel(d.Root, dest))
+	}
+	return strings.Join(out, ", ")
 }
 
 // sources are the distinct sources the descriptor declares, in a stable order:

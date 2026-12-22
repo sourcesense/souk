@@ -9,25 +9,27 @@ preserve your comments and formatting. Committed. Unknown keys are rejected:
 
 ```console
 $ souk status
-souk: error: souk.yaml:18: unknown key "nonsense"; allowed keys are version, skills_dir, rules_dir, resources_dir, registries, skills, plugins, rules, bundles, unmanaged, commit
+souk: error: souk.yaml:3: unknown key "nonsense"; allowed keys are version, resources_dir, registries, skills, plugins, rules, bundles, unmanaged, commit, commit_harnesses
 ```
 
 ```yaml
 # yaml-language-server: $schema=https://raw.githubusercontent.com/sourcesense/souk/main/souk.schema.json
 version: 1                      # the only version this build understands
 
-# Where the managed resources land. All three are relative to the project root
-# and optional; these are the defaults. Nothing here is Claude-specific except
-# the first two. `resources_dir` is where a bundle seeds the files the project
-# is then free to edit - it is not a managed destination.
-skills_dir: .claude/skills
-rules_dir: .claude/rules
+# Where a bundle seeds the files the project is then free to edit, relative to
+# the project root; optional, this is the default. It is not a managed
+# destination: skills, plugins and rules go where the machine's harnesses read
+# them (.souk/local.yaml).
 resources_dir: resources
 
-# Managed resources are committed unless this says otherwise. `commit: false`
-# keeps every one out of git: sync lists their paths in a marked block in
-# .gitignore. `commit:` on a skill, plugin or rule entry overrides it.
-commit: true
+# Managed resources stay out of git unless this says otherwise: sync lists their
+# paths in a marked block in .gitignore. `commit: true` commits every one;
+# `commit:` on a skill, plugin or rule entry overrides it. Optional, default false.
+commit: false
+
+# The harnesses a committed resource is written for, on every machine. Names
+# from the harness table; optional, default [claude].
+commit_harnesses: [claude, codex]
 
 registries:
   # Every alias is an ordinary name; `default` is one like any other.
@@ -54,7 +56,7 @@ skills:
   # `archify`. `exclude` is applied to what `include` selected, not to the tree.
   - source: default
     include: [skills/changelog]
-    commit: false               # kept out of git, listed in .gitignore
+    commit: true                # committed, for the harnesses in commit_harnesses
 
   - source: house
     include: [skills/*]
@@ -69,8 +71,8 @@ skills:
 
 plugins:
   # The plugin's directory in the registry, `.` for a plugin at the registry's
-  # root. A plugin installs under skills_dir by the `name` in its plugin.json,
-  # so it takes no `as`.
+  # root. A plugin installs under .claude/skills by the `name` in its
+  # plugin.json, so it takes no `as`.
   - source: default
     include: [plugins/quality]
   - source: vendor
@@ -138,11 +140,35 @@ souk: error: souk.yaml:14: "scaffolds" is no longer a souk key: scaffolds are go
 is served from that URL on the `main` branch, which carries no version, so the comment stays valid for the life of
 the descriptor. An editor with yaml-language-server validates the file as you type.
 
-**Changing `skills_dir` or `rules_dir` on a live project** is a move, not a copy. The lock records
-the destinations in force when it was written, so the next `sync` creates the managed tree at the
-new destination and deletes it at the old one, without asking. The old directory itself is left
-behind, empty — remove it yourself. Anything you had put under it by hand is not moved either: it
-was never managed. Commit the move in one go, or a teammate's clone will carry both trees.
+**What is committed** is decided by the descriptor alone, so `.gitignore` is the same on every
+machine whatever its harnesses. `sync` keeps a block between `# souk:begin` and `# souk:end` in
+`.gitignore` that lists:
+
+- for every resource not committed, its path in every directory souk can write for any harness:
+  `/.claude/skills/<name>/`, `/.agents/skills/<name>/`, `/.claude/rules/<name>/`;
+- for every committed resource, its path in those directories outside the ones covering
+  `commit_harnesses`;
+- `/.souk/local.yaml`.
+
+A committed resource is written into the directories covering `commit_harnesses` on every machine,
+whether or not the machine's own harnesses include them, so an environment that never runs souk
+finds it in the clone. Bundles are always committed: `.souk/bundles/` and the `Taskfile.yaml` block
+take no `commit:`.
+
+```yaml
+commit_harnesses: [claude, codex]
+skills:
+  - source: default
+    include: [skills/changelog]
+    commit: true                # written to .claude/skills/ and .agents/skills/, both committed
+```
+
+`commit_harnesses` takes names from the harness table only; a `custom` harness is refused:
+
+```console
+$ souk status
+souk: error: souk.yaml:2: commit_harnesses must list harnesses of the table: claude, codex, cursor, copilot, opencode, gemini, devin, amp
+```
 
 **Changing `resources_dir` is not a move at all.** No lock entry records a seeded file, so souk has
 nothing to move: the next `sync` seeds the missing files at the new destination and leaves every
@@ -171,9 +197,83 @@ $ souk status
 souk: error: souk.yaml: skill "alpha" is declared unmanaged and installed from github.com/acme/claude-registry; a resource is one or the other, so remove one of the two
 ```
 
+`skills/<name>` protects `<name>` in every skill directory of every harness on the machine, and
+`rules/<name>` and `plugins/<name>` likewise.
+
 When the day comes that other projects want it, the move is the ordinary one: push the directory to
 a registry, declare it under `skills:`, drop the `unmanaged:` line. Until then nothing is copied and
 nothing is committed twice.
+
+## .souk/local.yaml
+
+The machine's **harnesses**: the coding-agent applications souk writes resources for. Optional and never
+committed (`/.souk/local.yaml` is always a line of the `.gitignore` block); absent or empty means
+`harnesses: [claude]`. `souk harnesses add|rm` edit it; its only key is `harnesses`.
+
+```yaml
+harnesses:
+  - claude
+  - codex
+  - name: mine                  # a custom harness names its own directories
+    skills: tools/skills
+    rules: tools/rules          # optional; without it, rules are skipped for this harness
+```
+
+| Name | Skill directories it reads (project) | Skill directories it reads (home) | Rules | Plugins |
+|---|---|---|---|---|
+| `claude` | `.claude/skills` | `~/.claude/skills` | `.claude/rules` | yes |
+| `codex` | `.agents/skills` | `~/.agents/skills` | skipped | skipped |
+| `cursor` | `.agents/skills`, `.claude/skills`, `.cursor/skills` | `~/.cursor/skills`, `~/.agents/skills`, `~/.claude/skills` | skipped | skipped |
+| `copilot` | `.agents/skills`, `.claude/skills`, `.github/skills` | `~/.copilot/skills`, `~/.agents/skills` | skipped | skipped |
+| `opencode` | `.agents/skills`, `.claude/skills`, `.opencode/skills` | `~/.config/opencode/skills`, `~/.claude/skills`, `~/.agents/skills` | skipped | skipped |
+| `gemini` | `.agents/skills`, `.gemini/skills` | `~/.gemini/skills`, `~/.agents/skills` | skipped | skipped |
+| `devin` | `.agents/skills`, `.devin/skills` | `~/.config/devin/skills`, `~/.agents/skills` | skipped | skipped |
+| `amp` | `.agents/skills`, `.claude/skills` | `~/.config/agents/skills`, `~/.agents/skills`, `~/.claude/skills` | skipped | skipped |
+
+`sync` writes into the project directories; `doctor` reads the home ones to report a resource
+installed at user level too.
+
+- A skill is written into the fewest directories that cover every harness of the machine, ties
+  going to `.agents/skills`, then `.claude/skills`: `[claude]` writes `.claude/skills`, `[codex]`
+  and `[opencode]` write `.agents/skills`, `[claude, opencode]` writes `.claude/skills`,
+  `[claude, codex]` writes both.
+- A plugin is written only for `claude`, at `.claude/skills/<name>/`.
+- A rule is written only for `claude`, at `.claude/rules/<name>/`, and for a custom harness with
+  `rules:`.
+
+Every resource a harness skips is one line of `sync`, and an info line of `doctor`. A resource
+skipped by every harness of the machine is still resolved and locked, never written:
+
+```console
+$ souk sync
+updated skill changelog
+skipped plugin polaris-quality for codex: codex does not load Claude Code plugins
+skipped rule commit-style for codex: codex does not load rules
+```
+
+A custom harness's paths depend on the machine, so they go into a marked block of
+`.git/info/exclude`, which is local to the clone, never into `.gitignore`:
+
+```console
+$ souk sync
+updated block .git/info/exclude
+updated skill changelog
+updated rule commit-style
+skipped plugin polaris-quality for mine: mine does not load Claude Code plugins
+
+$ tail -4 .git/info/exclude
+# souk:begin - generated by souk, do not edit
+/tools/rules/commit-style/
+/tools/skills/changelog/
+# souk:end
+```
+
+A name outside the table is refused by every command, with the valid ones:
+
+```console
+$ souk status
+souk: error: .souk/local.yaml:1: unknown harness "kiro"; valid names are claude, codex, cursor, copilot, opencode, gemini, devin, amp, or a custom mapping with name, skills and rules
+```
 
 ## A registry
 
@@ -232,9 +332,10 @@ A repo that exposes none of these four directories can still be a source, but it
 `--include`: a directory of markdown is not a recognisable rule, and guessing at what enters
 Claude's context is not something souk does.
 
-The walk skips `.git/`, the other dot directories and the registry's own `.claude/`: what a registry
-installs or keeps for itself is never registry content, even when a `plugin.json` names a path
-inside it.
+The walk skips `.git/`, the other dot directories and the registry's own harness directories -
+`.claude/`, `.agents/`, `.cursor/`, `.github/skills/`, `.opencode/`, `.gemini/`, `.devin/`: what a
+registry installs or keeps for itself is never registry content, even when a `plugin.json` names a
+path inside it.
 
 ### directory.yaml
 
@@ -263,7 +364,8 @@ reports it in place of its entries, and the browser still opens.
 
 A **plugin** is a directory carrying `.claude-plugin/plugin.json`, wherever it sits in a registry,
 the registry's root included. It is a resource: `souk plugins add` installs it under
-`<skills_dir>/<name>/`, `<name>` being the `name` in its `plugin.json`, and Claude Code loads a
+`.claude/skills/<name>/`, `<name>` being the `name` in its `plugin.json`, when `claude` is among the
+machine's harnesses; every other harness skips it. Claude Code loads a
 directory there that carries a `plugin.json` as a plugin at session start, with everything it
 carries: skills, hooks, mods, MCP servers, agents, commands. Nothing is written to
 `.claude/settings.json` or `.mcp.json`.
@@ -653,8 +755,8 @@ bundles:
     source: house
 ```
 
-`skills_dir`, `rules_dir` and `resources_dir` are deliberately not among the allowed keys: where a
-project installs is the project's choice. A registry's `ref` is refused for the same reason:
+`resources_dir`, `commit` and `commit_harnesses` are deliberately not among the allowed keys: where
+a project installs and what it commits is the project's choice. A registry's `ref` is refused for the same reason:
 
 ```console
 $ souk presets info backend
@@ -667,7 +769,7 @@ saying nothing about the channel.
 
 ```console
 $ souk presets info backend
-souk: error: presets/backend.yaml:3: unknown key "resources_dir" in a preset; the allowed keys are version, description, registries, skills, rules, bundles
+souk: error: presets/backend.yaml:3: unknown key "resources_dir" in a preset; the allowed keys are version, description, registries, skills, plugins, rules, bundles
 ```
 
 After `presets apply backend`, the descriptor carries the provenance:
@@ -699,8 +801,6 @@ descriptor on every sync, so an edit is either overwritten or turns into a spuri
 
 It pins:
 
-- `skills_dir` / `rules_dir` — the destinations in force when it was written, so a sync after a
-  change of destination knows what to move.
 - `sources` — every `(url, ref)` pair with the commit sha the ref resolved to. This is what makes a
   sync deterministic; a path registry appears as a `dir` with no revision, since it is committed
   with the project.
@@ -713,38 +813,38 @@ A bundle's digest covers **only its managed zone** — `includes/Taskfile.<name>
 why an edited resource can never be reported as drift. `resources_dir` itself is not pinned either:
 it is not a managed destination, so there is no tree to move when it changes.
 
+The lock records no destination, so it is the same on every machine, whatever its harnesses.
+
 Credentials never reach the lock: URLs are canonicalised to `host/path` first, which is why a
 `file://` source appears as a bare path.
 
 ```console
 $ cat souk.lock
 version: 1
-generated_by: souk 1.0.0
-skills_dir: .claude/skills
-rules_dir: .claude/rules
+generated_by: souk dev
 sources:
     - dir: ./team-registry
-    - url: /Users/msourcenik/souk-demo/vendor-registry
+    - url: /private/tmp/souk-demo/vendor-registry
       ref: HEAD
-      resolved: 7d3244bf0bd2827d19dc2c3d0b120d8341e1ed5b
+      resolved: b2552ae3ab7ccb0517eafaa27cba6443b1163a9e
 skills:
     - name: changelog
       source: ./team-registry
       path: skills/changelog
-      digest: sha256:f51795997b0243a59d5a58a84865393bedb80bcacadc5bcd3a8a38e91328c10b
+      digest: sha256:e05a779656d3a7d17334cd238694e9612f1a8300af28c2103908aa6fd748d5ba
     - name: vendor-reviewer
-      source: /Users/msourcenik/souk-demo/vendor-registry
-      resolved: 7d3244bf0bd2827d19dc2c3d0b120d8341e1ed5b
+      source: /private/tmp/souk-demo/vendor-registry
+      resolved: b2552ae3ab7ccb0517eafaa27cba6443b1163a9e
       path: skills/reviewer
-      digest: sha256:a528b2c56fe6233fe88a115ae287977b596fe0ce5cc5349a0833ee64fb9fd620
+      digest: sha256:17c96b467e5c52ab1421dc1d7e79e65d960879f55b8d6db5075361de20b88a8e
 rules:
     - name: commit-style
       source: ./team-registry
       path: rules/commit-style
-      digest: sha256:eb925873fc09b054d99dc3c713bb45bfada93947fc54a2892506c27e29e3b82e
+      digest: sha256:1cabcb1360ef7c583f094cb1023abe08161b217a38fccd5da85f662a66b60084
 bundles:
     - name: projects
       source: ./team-registry
       path: bundles/projects
-      digest: sha256:b982f44d214a45aad61e384f2f2cf29396bc8c0f0dd1afd5ab3d81d498e35d81
+      digest: sha256:b8818ec192f8ca04e682259f83ac0b95847acfad2f3c93edf7c0753d378792d5
 ```

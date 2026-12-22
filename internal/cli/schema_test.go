@@ -57,14 +57,18 @@ func TestSchemaCoversEveryKeyTheModelKnows(t *testing.T) {
 
 func TestTheModelRejectsWhatTheSchemaForbids(t *testing.T) {
 	bad := map[string]string{
-		"unknown top-level key": minimal + "presets:\n  - go-service\n",
-		"unknown entry key":     minimal + "skills:\n  - source: default\n    includes: [skills/a]\n",
-		"retired scaffolds key": minimal + "scaffolds:\n  - discovery\n",
-		"unknown bundle key":    minimal + "bundles:\n  - name: release\n    source: default\n    vars: {a: 1}\n",
-		"retired vars key":      minimal + "vars:\n  a: 1\n",
-		"wrong version":         "version: 2\n",
-		"short-form entry":      minimal + "rules:\n  - golang\n",
-		"as on a plugin entry":  minimal + "plugins:\n  - source: default\n    include: [plugins/q]\n    as: q\n",
+		"unknown top-level key":  minimal + "presets:\n  - go-service\n",
+		"unknown entry key":      minimal + "skills:\n  - source: default\n    includes: [skills/a]\n",
+		"retired scaffolds key":  minimal + "scaffolds:\n  - discovery\n",
+		"unknown bundle key":     minimal + "bundles:\n  - name: release\n    source: default\n    vars: {a: 1}\n",
+		"retired vars key":       minimal + "vars:\n  a: 1\n",
+		"retired skills_dir key": minimal + "skills_dir: .agents/skills\n",
+		"retired rules_dir key":  minimal + "rules_dir: .agents/rules\n",
+		"wrong version":          "version: 2\n",
+		"custom commit harness":  minimal + "commit_harnesses: [custom]\n",
+		"unknown commit harness": minimal + "commit_harnesses: [kiro]\n",
+		"short-form entry":       minimal + "rules:\n  - golang\n",
+		"as on a plugin entry":   minimal + "plugins:\n  - source: default\n    include: [plugins/q]\n    as: q\n",
 	}
 	for name, body := range bad {
 		if _, err := ParseDescriptor([]byte(body), t.TempDir()); err == nil {
@@ -81,5 +85,27 @@ func TestSchemaCarriesTheBundleAsRule(t *testing.T) {
 	name, _ := bundles["name"].(map[string]any)
 	if as["pattern"] != name["pattern"] {
 		t.Errorf("as pattern = %v, name pattern = %v", as["pattern"], name["pattern"])
+	}
+}
+
+// Managed resources stay out of git unless the descriptor says `commit: true`.
+func TestSchemaDocumentsCommitFalseByDefault(t *testing.T) {
+	commit, _ := schemaProperties(t)["commit"].(map[string]any)
+	if commit["default"] != false {
+		t.Fatalf("commit default = %v, want false", commit["default"])
+	}
+}
+
+// commit_harnesses takes the names of the harness table, and the schema lists
+// exactly those.
+func TestSchemaListsTheHarnessTableForCommitHarnesses(t *testing.T) {
+	ch, _ := schemaProperties(t)["commit_harnesses"].(map[string]any)
+	enum, _ := ch["items"].(map[string]any)["enum"].([]any)
+	var got []string
+	for _, v := range enum {
+		got = append(got, v.(string))
+	}
+	if !slices.Equal(got, harnessNames()) {
+		t.Fatalf("schema commit_harnesses = %v, table = %v", got, harnessNames())
 	}
 }

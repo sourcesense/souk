@@ -52,9 +52,30 @@
       "type": "array"
     },
     "commit": {
-      "default": true,
-      "description": "false keeps every managed resource out of git: sync lists their paths in a managed block in .gitignore",
+      "default": false,
+      "description": "true commits every managed resource; by default sync lists their paths in a managed block in .gitignore. Bundles are always committed",
       "type": "boolean"
+    },
+    "commit_harnesses": {
+      "default": [
+        "claude"
+      ],
+      "description": "the harnesses a committed resource is written for on every machine, whatever its own harnesses; its copies in their directories stay out of the .gitignore block",
+      "items": {
+        "enum": [
+          "claude",
+          "codex",
+          "cursor",
+          "copilot",
+          "opencode",
+          "gemini",
+          "devin",
+          "amp"
+        ],
+        "type": "string"
+      },
+      "type": "array",
+      "uniqueItems": true
     },
     "plugins": {
       "items": {
@@ -94,7 +115,7 @@
           "include"
         ],
         "type": "object",
-        "description": "a long-form entry: the registry it comes from and the plugin directories it selects; each plugin is installed under skills_dir by its plugin.json name"
+        "description": "a long-form entry: the registry it comes from and the plugin directories it selects; each plugin is installed under .claude/skills by its plugin.json name"
       },
       "type": "array"
     },
@@ -178,11 +199,6 @@
       },
       "type": "array"
     },
-    "rules_dir": {
-      "default": ".claude/rules",
-      "description": "path relative to the project root; absolute or escaping paths are rejected",
-      "type": "string"
-    },
     "skills": {
       "items": {
         "additionalProperties": false,
@@ -238,11 +254,6 @@
       },
       "type": "array",
       "uniqueItems": true
-    },
-    "skills_dir": {
-      "default": ".claude/skills",
-      "description": "path relative to the project root; absolute or escaping paths are rejected",
-      "type": "string"
     },
     "version": {
       "const": 1

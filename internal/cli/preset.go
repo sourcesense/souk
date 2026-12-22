@@ -18,10 +18,9 @@ import (
 // and nothing survives the expansion but a provenance comment per entry, which
 // is why no preset ever reaches the lockfile.
 
-// presetKeys are the keys a preset may declare. skills_dir, rules_dir and
-// resources_dir are deliberately not among them: where a project installs its
-// managed resources, and where a bundle seeds what the project then owns, is
-// the project's choice, not a preset's.
+// presetKeys are the keys a preset may declare. resources_dir is deliberately
+// not among them: where a bundle seeds what the project then owns is the
+// project's choice, not a preset's.
 var presetKeys = []string{"version", "description", "registries", "skills", "plugins", "rules", "bundles"}
 
 // Preset is presets/<name>.yaml after parsing.
