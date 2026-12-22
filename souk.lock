@@ -1,5 +1,5 @@
 version: 1
-generated_by: souk dev
+generated_by: souk 3.0.0
 sources:
     - url: github.com/DietrichGebert/ponytail
       ref: HEAD
