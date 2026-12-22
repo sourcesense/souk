@@ -124,6 +124,10 @@ func TestContributeSendsADivergedSkillToItsRegistryAsOneBranch(t *testing.T) {
 // as not contributable from here.
 func TestContributeReadsOnlyTheCopyOfTheMachineHarness(t *testing.T) {
 	notty(t)
+	t.Setenv("GIT_AUTHOR_NAME", "Ada Dev")
+	t.Setenv("GIT_AUTHOR_EMAIL", "ada@example.com")
+	t.Setenv("GIT_COMMITTER_NAME", "Ada Dev")
+	t.Setenv("GIT_COMMITTER_EMAIL", "ada@example.com")
 	for _, tc := range []struct {
 		edited string
 		sent   bool
